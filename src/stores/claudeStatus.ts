@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 
-export type ClaudeStatus = 'running' | 'waiting';
+// 'running' = produzindo · 'approval' = parou pedindo sua confirmação (y/n, escolha)
+// · 'waiting' = terminou e aguarda você.
+export type ClaudeStatus = 'running' | 'waiting' | 'approval';
 
 /**
  * Status do Claude por painel (terminal): 'running' enquanto produz output,

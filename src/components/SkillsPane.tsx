@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Search, Sparkles, Plus, Check, X,
-  FolderOpen, BadgeCheck,
+  FolderOpen, BadgeCheck, Globe, Loader2, Copy, ExternalLink, Trash2, Users,
 } from 'lucide-react';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useProjectCustomStore, selectCustom } from '@/stores/projectCustom';
@@ -10,6 +10,9 @@ import { getProjectColor } from '@/lib/projectColors';
 import {
   SKILLS, SKILL_CATEGORIES, type SkillCatalogEntry, type SkillCategory,
 } from '@/lib/skillsCatalog';
+import { GLOBAL_SKILL_GROUPS, type GlobalSkillEntry } from '@/lib/globalSkillsCatalog';
+import { useGlobalSkillsStore } from '@/stores/globalSkills';
+import { useAccountsStore } from '@/stores/claudeAccounts';
 import { toast } from '@/stores/toasts';
 
 interface OpenProject {
@@ -39,6 +42,7 @@ function useOpenProjects(): OpenProject[] {
 }
 
 export function SkillsPane() {
+  const [scope, setScope] = useState<'project' | 'global'>('project');
   const [query, setQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<SkillCategory | 'all'>('all');
   const [pickerSkill, setPickerSkill] = useState<SkillCatalogEntry | null>(null);
@@ -118,9 +122,30 @@ export function SkillsPane() {
       <div className="flex items-center gap-2 px-3 pb-2 pt-3.5">
         <Sparkles size={14} className="text-accent" />
         <h2 className="flex-1 text-[14px] font-semibold tracking-tight text-text-primary">Skills</h2>
-        <span className="text-[10px] text-text-muted">{SKILLS.length} curadas</span>
+        <span className="text-[10px] text-text-muted">
+          {scope === 'project' ? `${SKILLS.length} curadas` : 'todas as contas'}
+        </span>
       </div>
 
+      {/* Toggle de escopo */}
+      <div className="mx-2 mb-2 flex gap-1 rounded-lg border border-border-subtle bg-bg-base/60 p-0.5">
+        <ScopeTab
+          icon={<FolderOpen size={12} />}
+          label="Por projeto"
+          active={scope === 'project'}
+          onClick={() => setScope('project')}
+        />
+        <ScopeTab
+          icon={<Globe size={12} />}
+          label="Globais"
+          active={scope === 'global'}
+          onClick={() => setScope('global')}
+        />
+      </div>
+
+      {scope === 'global' && <GlobalSkillsView />}
+
+      {scope === 'project' && (<>
       {/* Search */}
       <div className="px-2 pb-2">
         <div className="flex items-center gap-2 rounded-lg border border-border-subtle bg-bg-base px-2.5 py-1.5 transition-colors focus-within:border-accent">
@@ -197,6 +222,212 @@ export function SkillsPane() {
           onClose={() => { setPickerSkill(null); setPickerAnchor(null); }}
         />
       )}
+      </>)}
+    </div>
+  );
+}
+
+// ===== Toggle de escopo (projeto / global) =====
+function ScopeTab({
+  icon, label, active, onClick,
+}: { icon: ReactNode; label: string; active: boolean; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className="flex flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 text-[11.5px] font-semibold transition-colors"
+      style={{
+        background: active ? 'var(--accent-soft)' : 'transparent',
+        color: active ? 'var(--accent)' : 'var(--text-tertiary)',
+      }}
+    >
+      {icon}
+      {label}
+    </button>
+  );
+}
+
+// ===== View de skills globais (todas as contas) =====
+function GlobalSkillsView() {
+  const accounts = useAccountsStore((s) => s.accounts);
+  const accountsLoaded = useAccountsStore((s) => s.loaded);
+  const loadAccounts = useAccountsStore((s) => s.load);
+  const loaded = useGlobalSkillsStore((s) => s.loaded);
+  const load = useGlobalSkillsStore((s) => s.load);
+  const installedMap = useGlobalSkillsStore((s) => s.installed);
+  const busyMap = useGlobalSkillsStore((s) => s.busy);
+  const install = useGlobalSkillsStore((s) => s.install);
+  const uninstall = useGlobalSkillsStore((s) => s.uninstall);
+
+  useEffect(() => { if (!loaded) void load(); }, [loaded, load]);
+  useEffect(() => { if (!accountsLoaded) void loadAccounts(); }, [accountsLoaded, loadAccounts]);
+
+  const dirs = useMemo(() => accounts.map((a) => a.dir).filter(Boolean), [accounts]);
+  const accountCount = dirs.length;
+
+  async function onInstall(entry: GlobalSkillEntry) {
+    const res = await install(entry, dirs);
+    if (res.ok) {
+      const extra = res.count && res.count > 1 ? ` · ${res.count} skills` : '';
+      toast.success('Skill global instalada', `${entry.name} → ${res.accounts} conta(s)${extra}`);
+    } else {
+      toast.error('Falha ao instalar', res.error);
+    }
+  }
+  async function onUninstall(entry: GlobalSkillEntry) {
+    const res = await uninstall(entry, dirs);
+    if (res.ok) toast.info('Skill global removida', entry.name);
+    else toast.error('Falha ao remover', res.error);
+  }
+
+  return (
+    <div className="flex-1 overflow-y-auto px-2 pb-3">
+      <div className="mb-2 flex items-center gap-2 rounded-lg border border-border-subtle bg-bg-base/50 px-2.5 py-1.5 text-[10.5px] text-text-muted">
+        <Users size={12} className="text-accent" />
+        {accountCount === 0
+          ? <>Nenhuma conta carregada ainda.</>
+          : <>Instala em <span className="font-semibold text-text-secondary">{accountCount}</span> conta(s). Contas novas herdam automaticamente.</>}
+      </div>
+
+      {GLOBAL_SKILL_GROUPS.map((group) => (
+        <div key={group.id} className="mb-3">
+          <div className="mb-1 flex items-center gap-1.5 px-1">
+            <span>{group.emoji}</span>
+            <span className="text-[11.5px] font-semibold text-text-secondary">{group.label}</span>
+          </div>
+          <p className="mb-2 px-1 text-[10px] leading-snug text-text-muted">{group.blurb}</p>
+          {group.skills.map((skill) =>
+            skill.kind === 'copy' ? (
+              <GlobalSkillCard
+                key={skill.id}
+                skill={skill}
+                installed={!!installedMap[skill.id]}
+                busy={!!busyMap[skill.id]}
+                canInstall={accountCount > 0}
+                onInstall={() => onInstall(skill)}
+                onUninstall={() => onUninstall(skill)}
+              />
+            ) : (
+              <PluginSkillCard key={skill.id} skill={skill} />
+            ),
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function openRepo(url: string) {
+  void window.api.devServer.openUrl(url);
+}
+
+// ===== Card de skill global instalável (copy) =====
+function GlobalSkillCard({
+  skill, installed, busy, canInstall, onInstall, onUninstall,
+}: {
+  skill: GlobalSkillEntry;
+  installed: boolean;
+  busy: boolean;
+  canInstall: boolean;
+  onInstall: () => void;
+  onUninstall: () => void;
+}) {
+  return (
+    <div className="mb-2 rounded-xl border border-border-subtle bg-bg-base/40 px-3 py-2.5 transition-colors hover:border-border-default">
+      <div className="flex items-start gap-2.5">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-lg" style={{ background: 'var(--bg-active)' }}>
+          {skill.emoji}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-[12.5px] font-semibold text-text-primary">{skill.name}</span>
+            {skill.multi && (
+              <span className="shrink-0 rounded-full px-1.5 py-px text-[8.5px] font-semibold uppercase tracking-wider" style={{ background: 'var(--bg-active)', color: 'var(--text-tertiary)' }}>
+                pacote
+              </span>
+            )}
+            {installed && (
+              <span className="ml-auto flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px text-[9.5px] font-semibold" style={{ background: 'var(--success-soft)', color: 'var(--success)' }}>
+                <Check size={9} /> instalada
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 text-[11px] leading-snug text-text-tertiary">{skill.description}</p>
+          <button
+            onClick={() => openRepo(skill.repoUrl)}
+            className="mt-1 flex items-center gap-1 text-[9.5px] text-text-muted hover:text-accent"
+          >
+            <ExternalLink size={9} /> repositório · {skill.license}
+          </button>
+        </div>
+      </div>
+      {installed ? (
+        <button
+          onClick={onUninstall}
+          disabled={busy}
+          className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-md py-1.5 text-[11.5px] font-semibold transition-colors disabled:opacity-50"
+          style={{ background: 'var(--bg-active)', color: 'var(--text-secondary)' }}
+        >
+          {busy ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
+          {busy ? 'Removendo…' : 'Remover de todas as contas'}
+        </button>
+      ) : (
+        <button
+          onClick={onInstall}
+          disabled={busy || !canInstall}
+          className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-md py-1.5 text-[11.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-30"
+          style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+        >
+          {busy ? <Loader2 size={12} className="animate-spin" /> : <Globe size={12} />}
+          {busy ? 'Instalando…' : 'Instalar em todas as contas'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ===== Card de plugin/MCP (não copiável — mostra o comando) =====
+function PluginSkillCard({ skill }: { skill: GlobalSkillEntry }) {
+  const [copied, setCopied] = useState(false);
+  const cmd = skill.install?.command ?? '';
+  function copy() {
+    void window.api.clipboard.writeText(cmd);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+    toast.info('Comando copiado', 'Cole no terminal da conta desejada.');
+  }
+  return (
+    <div className="mb-2 rounded-xl border border-border-subtle bg-bg-base/40 px-3 py-2.5">
+      <div className="flex items-start gap-2.5">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-lg" style={{ background: 'var(--bg-active)' }}>
+          {skill.emoji}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-[12.5px] font-semibold text-text-primary">{skill.name}</span>
+            <span className="shrink-0 rounded-full px-1.5 py-px text-[8.5px] font-semibold uppercase tracking-wider" style={{ background: 'var(--warning-soft, var(--bg-active))', color: 'var(--warning, var(--text-tertiary))' }}>
+              terminal
+            </span>
+          </div>
+          <p className="mt-0.5 text-[11px] leading-snug text-text-tertiary">{skill.description}</p>
+        </div>
+      </div>
+      {skill.install && (
+        <div className="mt-2">
+          <div className="mb-1 text-[10px] text-text-muted">{skill.install.note}</div>
+          <div className="flex items-center gap-1.5 rounded-md px-2 py-1.5" style={{ background: 'var(--bg-active)' }}>
+            <code className="min-w-0 flex-1 truncate text-[10.5px] text-text-secondary">{cmd}</code>
+            <button onClick={copy} className="shrink-0 rounded p-1 text-text-muted hover:text-text-primary" title="Copiar comando">
+              {copied ? <Check size={12} className="text-success" /> : <Copy size={12} />}
+            </button>
+          </div>
+        </div>
+      )}
+      <button
+        onClick={() => openRepo(skill.repoUrl)}
+        className="mt-1.5 flex items-center gap-1 text-[9.5px] text-text-muted hover:text-accent"
+      >
+        <ExternalLink size={9} /> repositório · {skill.license}
+      </button>
     </div>
   );
 }

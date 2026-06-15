@@ -8,7 +8,7 @@ import {
   Loader2, Cpu, Gauge, Sparkles, UserRound, FolderTree,
 } from 'lucide-react';
 import { useAccountsStore } from '@/stores/claudeAccounts';
-import { useClaudeStatusStore } from '@/stores/claudeStatus';
+import { useClaudeStatusStore, type ClaudeStatus } from '@/stores/claudeStatus';
 import type { PaneLeaf } from '@shared/types';
 import type { SplitPosition } from '@/lib/layoutTree';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -68,6 +68,7 @@ export function PaneHeader({
   const treeProjectPath = useWorkspaceStore((s) => s.treeProject?.path ?? null);
   const treeActive = !treeHidden && !!pane.projectPath && treeProjectPath === pane.projectPath;
   const activeSkill = useClaudeStatusStore((s) => s.skillByPane[pane.id]);
+  const liveStatus = useClaudeStatusStore((s) => s.byPane[pane.id]);
 
   function splitWith(orientation: 'horizontal' | 'vertical', mode: 'terminal' | 'browser') {
     splitPaneWith(tabId, pane.id, orientation, 'after', mode);
@@ -165,7 +166,7 @@ export function PaneHeader({
           />
         )}
         {viewMode === 'terminal' && hasTerminal && (
-          <StatusBadge running={!!claudeRunning} />
+          <StatusBadge status={liveStatus ?? (claudeRunning ? 'running' : undefined)} />
         )}
         {viewMode === 'terminal' && activeSkill && (
           <span
@@ -476,20 +477,29 @@ export function PaneHeader({
   );
 }
 
-/** Pílula de status do terminal: "ativo" (Claude trabalhando) ou "pronto". */
-function StatusBadge({ running }: { running: boolean }) {
-  if (running) {
+/** Pílula de status do terminal: "ativo" · "responder" (aguarda você) · "pronto". */
+function StatusBadge({ status }: { status?: ClaudeStatus }) {
+  if (status === 'running') {
     return (
       <span
         title="Claude trabalhando"
         className="flex shrink-0 items-center gap-1 rounded-full px-1.5 py-[3px] text-[9px] font-bold uppercase tracking-wider"
         style={{ background: 'var(--success-soft)', color: 'var(--success)' }}
       >
-        <span
-          className="claude-dot h-1.5 w-1.5 rounded-full"
-          style={{ background: 'var(--success)', boxShadow: '0 0 6px var(--success)' }}
-        />
+        <span className="claude-dot h-1.5 w-1.5 rounded-full" style={{ background: 'var(--success)', boxShadow: '0 0 6px var(--success)' }} />
         ativo
+      </span>
+    );
+  }
+  if (status === 'approval') {
+    return (
+      <span
+        title="O Claude está aguardando sua confirmação"
+        className="flex shrink-0 items-center gap-1 rounded-full px-1.5 py-[3px] text-[9px] font-bold uppercase tracking-wider"
+        style={{ background: 'var(--warning-soft)', color: 'var(--warning)' }}
+      >
+        <span className="claude-dot h-1.5 w-1.5 rounded-full" style={{ background: 'var(--warning)', boxShadow: '0 0 6px var(--warning)' }} />
+        responder
       </span>
     );
   }

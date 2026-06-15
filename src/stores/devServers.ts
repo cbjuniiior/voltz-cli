@@ -9,6 +9,7 @@ interface DevServersStore {
   bind: () => () => void;
   start: (projectPath: string, opts?: { script?: string }) => Promise<void>;
   stop: (projectPath: string) => Promise<void>;
+  restart: (projectPath: string, opts?: { script?: string }) => Promise<void>;
   openInBrowser: (url: string) => Promise<void>;
 }
 
@@ -85,6 +86,24 @@ export const useDevServersStore = create<DevServersStore>((set, get) => ({
 
   async stop(projectPath) {
     await window.api.devServer.stop(projectPath);
+  },
+
+  async restart(projectPath, opts) {
+    const cur = get().byPath[projectPath];
+    const active = cur && (cur.phase === 'running' || cur.phase === 'starting' || cur.phase === 'installing');
+    if (active) {
+      await window.api.devServer.stop(projectPath);
+      // Aguarda o servidor realmente parar antes de subir de novo (com timeout).
+      await new Promise<void>((resolve) => {
+        const poll = setInterval(() => {
+          const ph = get().byPath[projectPath]?.phase;
+          if (ph === 'stopped' || ph === 'idle' || ph === 'error' || ph == null) { done(); }
+        }, 200);
+        const to = setTimeout(done, 6000);
+        function done() { clearInterval(poll); clearTimeout(to); resolve(); }
+      });
+    }
+    await window.api.devServer.start(projectPath, opts);
   },
 
   async openInBrowser(url) {

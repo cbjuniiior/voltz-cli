@@ -18,6 +18,7 @@ import { StatusOverview } from './components/StatusOverview';
 import { InspectorDock } from './components/InspectorDock';
 import { QuickTaskModal } from './components/QuickTaskModal';
 import { Workspace } from './components/Workspace';
+import { TerminalSwitcher, type SwitchItem } from './components/TerminalSwitcher';
 import { Dashboard } from './components/Dashboard';
 import { SettingsModal } from './components/SettingsModal';
 import { CommandPalette } from './components/CommandPalette';
@@ -114,6 +115,10 @@ export function App() {
   const [layoutPickerOpen, setLayoutPickerOpen] = useState(false);
   const [claudePath, setClaudePath] = useState<string | null>(null);
   const [tasksPipOpen, setTasksPipOpen] = useState(false);
+  const [switcher, setSwitcher] = useState<{ items: SwitchItem[]; idx: number } | null>(null);
+  const switcherRef = useRef<{ items: SwitchItem[]; idx: number } | null>(null);
+  switcherRef.current = switcher;
+  const setActivePane = useWorkspaceStore((s) => s.setActivePane);
   const initialOpenRef = useRef(false);
 
   function openTasksPip() {
@@ -242,6 +247,67 @@ export function App() {
     });
     return off;
   }, [tabs, activeTabId, newTab, splitPane, setActiveTab]);
+
+  // ===== Ctrl+Tab: switcher rápido entre terminais abertos =====
+  function buildSwitchItems(): SwitchItem[] {
+    const byPane = useClaudeStatusStore.getState().byPane;
+    return useWorkspaceStore.getState().tabs.flatMap((t) =>
+      collectLeaves(t.root)
+        .filter((l) => l.projectPath || l.projectName || l.terminalId)
+        .map((l) => ({
+          tabId: t.id,
+          paneId: l.id,
+          title: l.customTitle || l.projectName || l.title || 'Terminal',
+          project: l.projectPath ?? null,
+          status: byPane[l.id],
+        })),
+    );
+  }
+  function pickSwitch(i: number) {
+    setSwitcher((s) => (s ? { ...s, idx: i } : s));
+  }
+  function commitSwitch() {
+    const s = switcherRef.current;
+    if (!s) return;
+    const it = s.items[s.idx];
+    if (it) { setActiveTab(it.tabId); setActivePane(it.tabId, it.paneId); }
+    setSwitcher(null);
+  }
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Tab') {
+        e.preventDefault();
+        e.stopPropagation();
+        setSwitcher((s) => {
+          if (!s) {
+            const items = buildSwitchItems();
+            if (items.length <= 1) return null;
+            // começa no PRÓXIMO terminal (como Alt+Tab)
+            return { items, idx: e.shiftKey ? items.length - 1 : 1 };
+          }
+          const n = s.items.length;
+          return { ...s, idx: (s.idx + (e.shiftKey ? -1 : 1) + n) % n };
+        });
+      } else if (e.key === 'Escape' && switcherRef.current) {
+        e.preventDefault();
+        setSwitcher(null);
+      } else if (e.key === 'Enter' && switcherRef.current) {
+        e.preventDefault();
+        commitSwitch();
+      }
+    }
+    function onKeyUp(e: KeyboardEvent) {
+      // Soltar Ctrl confirma a escolha (padrão Alt/Ctrl+Tab).
+      if ((e.key === 'Control' || e.key === 'Meta') && switcherRef.current) commitSwitch();
+    }
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Window-level fallback (covers cases when before-input-event isn't wired yet during HMR).
   useEffect(() => {
@@ -481,6 +547,7 @@ export function App() {
         onQuickTask={() => setQuickTaskOpen(true)}
         onSearch={() => setSearchOpen(true)}
       />
+      {switcher && <TerminalSwitcher items={switcher.items} activeIdx={switcher.idx} onPick={pickSwitch} />}
       {quickTaskOpen && <QuickTaskModal onClose={() => setQuickTaskOpen(false)} />}
       {layoutPickerOpen && (
         <LayoutPickerModal
@@ -616,9 +683,15 @@ function WorkspaceHeader({
               )}
               <span className="flex-1 truncate font-medium">{title}</span>
 
-              {/* Status do Claude: roda (spinner) ou aguarda você (dot pulsante) */}
+              {/* Status do Claude: roda (spinner) · pede aprovação (âmbar) · aguarda (verde) */}
               {claude === 'running' ? (
                 <Loader2 size={12} className="shrink-0 animate-spin text-text-muted" />
+              ) : claude === 'approval' ? (
+                <span
+                  className="claude-dot h-2 w-2 shrink-0 rounded-full"
+                  style={{ background: 'var(--warning)', boxShadow: '0 0 6px var(--warning)' }}
+                  title="O Claude precisa da sua confirmação nesta aba"
+                />
               ) : (claude === 'waiting' || needsAttention) && (
                 <span
                   className="claude-dot h-2 w-2 shrink-0 rounded-full"
@@ -771,7 +844,10 @@ function StatusBar({
   const gitByPath = useGitStore((s) => s.byPath);
   const tasks = useTasksStore((s) => s.tasks);
 
-  const waiting = tabs.filter((t) => claudeOfTab(t.root, claudeByPane) === 'waiting').length;
+  const waiting = tabs.filter((t) => {
+    const s = claudeOfTab(t.root, claudeByPane);
+    return s === 'waiting' || s === 'approval';
+  }).length;
   const devRunning = Object.values(devByPath).filter((d) => d.phase === 'running').length;
   const gitChanges = Object.values(gitByPath).reduce((sum, g) => sum + (g?.changes ?? 0), 0);
 
@@ -862,15 +938,16 @@ function findFirstLeafId(node: PaneNode): string | null {
   return null;
 }
 
-/** Status agregado do Claude numa aba: 'waiting' tem prioridade sobre 'running'. */
+/** Status agregado da aba. Prioridade: approval (precisa de você) > waiting > running. */
 function claudeOfTab(root: PaneNode, byPane: Record<string, ClaudeStatus>): ClaudeStatus | null {
-  let running = false;
+  let running = false, waiting = false;
   for (const l of collectLeaves(root)) {
     const st = byPane[l.id];
-    if (st === 'waiting') return 'waiting';
+    if (st === 'approval') return 'approval';
+    if (st === 'waiting') waiting = true;
     if (st === 'running') running = true;
   }
-  return running ? 'running' : null;
+  return waiting ? 'waiting' : running ? 'running' : null;
 }
 
 const INSPECTOR_MIN = 240;

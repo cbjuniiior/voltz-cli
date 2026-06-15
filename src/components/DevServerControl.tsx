@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Play, Square, ExternalLink, Loader2, AlertTriangle, ChevronDown } from 'lucide-react';
+import { Play, Square, ExternalLink, Loader2, AlertTriangle, ChevronDown, RotateCw } from 'lucide-react';
 import { useDevServersStore, selectDevServer } from '@/stores/devServers';
 import type { DevServerState } from '@shared/types';
 
@@ -24,6 +24,7 @@ export function DevServerControl({ projectPath, variant = 'sidebar', accent = 'v
   const state = useDevServersStore((s) => selectDevServer(s.byPath, projectPath));
   const start = useDevServersStore((s) => s.start);
   const stop = useDevServersStore((s) => s.stop);
+  const restart = useDevServersStore((s) => s.restart);
   const open = useDevServersStore((s) => s.openInBrowser);
 
   const [logOpen, setLogOpen] = useState(false);
@@ -206,6 +207,13 @@ export function DevServerControl({ projectPath, variant = 'sidebar', accent = 'v
               {variant === 'header' && <span>Rodando</span>}
             </button>
           )}
+          <button
+            onClick={(e) => { e.stopPropagation(); void restart(projectPath); }}
+            title="Reiniciar dev server"
+            className={`flex items-center justify-center rounded-md text-text-muted transition-all hover:bg-bg-active hover:text-text-primary ${variant === 'sidebar' ? 'h-6 w-6' : 'h-7 w-7'}`}
+          >
+            <RotateCw size={iconSize} />
+          </button>
           <button
             onClick={(e) => { e.stopPropagation(); void stop(projectPath); }}
             title="Parar dev server"

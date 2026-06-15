@@ -51,6 +51,8 @@ const CLAUDE_IDLE_MS = 1800;
 const CLAUDE_MODEL_RE = /\b(Opus|Sonnet|Haiku|Fable)\s+([\d.]+)(?:[^\n·]*?\bwith\s+(\w+)\s+effort)?[^\n·]*?·\s*Claude/i;
 // Skill em uso (best-effort): tool call "Skill(nome)" ou "Launching skill: nome".
 const CLAUDE_SKILL_RE = /(?:Skill\(\s*|Launching skill:\s*|Invoking skill:\s*)["']?([a-z][\w:-]+)/i;
+// Claude parou pedindo sua confirmação (prompt de aprovação de tool/edição).
+const CLAUDE_APPROVAL_RE = /(?:Do you want to|Would you like to|❯\s*1\.\s*Yes|\n\s*1\.\s*Yes\b|\(y\/n\)|press\s+y\b|Esc to cancel)/i;
 // Remove sequências ANSI antes de procurar o nome do modelo no output.
 const ANSI_RE = /\x1b\[[0-9;?]*[A-Za-z]/g;
 
@@ -115,6 +117,7 @@ export function TerminalPane({ tabId, pane, canvasMode }: Props) {
   const ptyIdRef = useRef<string | null>(null);
   const offDataRef = useRef<(() => void) | null>(null);
   const offExitRef = useRef<(() => void) | null>(null);
+  const awaitingApprovalRef = useRef(false);
   const [claudeRunning, setClaudeRunning] = useState(false);
   const [pastedImage, setPastedImage] = useState<{ path: string; dataUrl: string } | null>(null);
   const pastedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -198,9 +201,13 @@ export function TerminalPane({ tabId, pane, canvasMode }: Props) {
   function onClaudeIdle() {
     if (!claudeActiveRef.current) return;
     claudeActiveRef.current = false;
-    useClaudeStatusStore.getState().setStatus(pane.id, 'waiting');
-    useClaudeStatusStore.getState().clearSkill(pane.id); // skill terminou junto
-    modelBufRef.current = ''; // zera o buffer p/ não redetectar a mesma skill
+    const awaiting = awaitingApprovalRef.current;
+    // 'approval' = parou pedindo sua confirmação; 'waiting' = terminou.
+    useClaudeStatusStore.getState().setStatus(pane.id, awaiting ? 'approval' : 'waiting');
+    if (!awaiting) {
+      useClaudeStatusStore.getState().clearSkill(pane.id); // skill terminou junto
+      modelBufRef.current = ''; // zera o buffer p/ não redetectar a mesma skill
+    }
     // Confirma o modelo real pelo transcript (que acabou de ser gravado).
     refreshModelFromTranscript();
     const focused = document.hasFocus();
@@ -406,7 +413,13 @@ export function TerminalPane({ tabId, pane, canvasMode }: Props) {
             }
           }
         }
+        // Claude parou pedindo confirmação? marca 'approval' (precisa de você).
+        if (CLAUDE_APPROVAL_RE.test(modelBufRef.current)) {
+          awaitingApprovalRef.current = true;
+          useClaudeStatusStore.getState().setStatus(pane.id, 'approval');
+        }
         if (CLAUDE_ACTIVITY_RE.test(data)) {
+          awaitingApprovalRef.current = false; // voltou a produzir
           setClaudeRunning(true);
           claudeActiveRef.current = true;
           useClaudeStatusStore.getState().setStatus(pane.id, 'running');

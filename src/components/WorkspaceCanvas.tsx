@@ -1,8 +1,10 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { Plus, Grid3x3, TerminalSquare, X as XIcon, Maximize2, Minus, GripHorizontal, StickyNote, Play, Square, Loader2, ListOrdered, LayoutGrid, Copy, Trash2, Scan, Circle, CheckCircle2 } from 'lucide-react';
+import { Plus, Grid3x3, TerminalSquare, X as XIcon, Maximize2, Minus, GripHorizontal, StickyNote, Play, Square, Loader2, ListOrdered, LayoutGrid, Copy, Trash2, Scan, Circle, CheckCircle2, GitBranch } from 'lucide-react';
 import type { Tab, CanvasRect, CanvasState, CanvasNote, PaneLeaf } from '@shared/types';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useClaudeStatusStore } from '@/stores/claudeStatus';
+import { useSettingsStore } from '@/stores/settings';
+import { useAccountsStore } from '@/stores/claudeAccounts';
 import { collectLeaves, newId } from '@/lib/layoutTree';
 import { getProjectColor } from '@/lib/projectColors';
 import { toast } from '@/stores/toasts';
@@ -47,6 +49,7 @@ export function WorkspaceCanvas({ tab }: { tab: Tab }) {
   const [connecting, setConnecting] = useState<{ from: string; x: number; y: number } | null>(null);
   const [queue, setQueue] = useState<{ leafId: string; noteId: string; done: number; total: number } | null>(null);
   const [menu, setMenu] = useState<{ sx: number; sy: number; items: CtxItem[] } | null>(null);
+  const [wtModal, setWtModal] = useState<{ name: string; busy: boolean } | null>(null);
   const interRef = useRef<Interaction | null>(null);
   const connectRef = useRef<string | null>(null);
 
@@ -189,6 +192,30 @@ export function WorkspaceCanvas({ tab }: { tab: Tab }) {
   function duplicateNote(note: CanvasNote) {
     addNote(tab.id, { ...note, id: newId('note'), x: note.x + 24, y: note.y + 24 });
   }
+
+  // Cria um "agente" isolado: uma worktree git (branch própria) + um terminal nela.
+  async function createWorktree() {
+    if (!wtModal) return;
+    const project = leaves.find((l) => l.projectPath && l.projectName);
+    if (!project?.projectPath || !project.projectName) {
+      toast.warning('Sem projeto', 'O canvas precisa de um terminal com projeto para criar worktrees.');
+      return;
+    }
+    const name = wtModal.name.trim();
+    if (!name) return;
+    setWtModal({ name, busy: true });
+    try {
+      const res = await window.api.git.worktreeAdd(project.projectPath, name);
+      if (!res.ok) { toast.error('Falha ao criar worktree', res.error); setWtModal((m) => (m ? { ...m, busy: false } : m)); return; }
+      const c = centerWorld(460, 320);
+      addTerminal(tab.id, { x: c.x, y: c.y, w: 460, h: 320 }, { name: `${project.projectName} ⑂ ${res.branch}`, path: res.path });
+      toast.success('Agente criado', `worktree isolada na branch ${res.branch}`);
+      setWtModal(null);
+    } catch {
+      toast.error('Falha ao criar worktree', 'Erro inesperado.');
+      setWtModal((m) => (m ? { ...m, busy: false } : m));
+    }
+  }
   function resetView() {
     const next = { x: 0, y: 0, zoom: 1 };
     setView(next); setViewport(tab.id, next);
@@ -313,25 +340,96 @@ export function WorkspaceCanvas({ tab }: { tab: Tab }) {
     });
   }
 
-  async function runQueue(leafId: string) {
-    // Usa o terminal DONO da lista (não depende de "achar" pela conexão).
+  // Aguarda o Claude SUBIR (status 'running') após iniciá-lo, com timeout.
+  function waitForClaudeStart(leafId: string, isCancelled: () => boolean): Promise<void> {
+    return new Promise((resolve) => {
+      const to = setTimeout(finish, 20000);
+      const poll = setInterval(() => {
+        if (isCancelled()) return finish();
+        if (useClaudeStatusStore.getState().byPane[leafId]) finish(); // qualquer atividade já basta
+      }, 300);
+      function finish() { clearInterval(poll); clearTimeout(to); resolve(); }
+    });
+  }
+
+  // Inicia o Claude no terminal se ainda não houver atividade detectada nele.
+  async function ensureClaudeRunning(leaf: PaneLeaf, isCancelled: () => boolean) {
+    if (!leaf.terminalId || useClaudeStatusStore.getState().byPane[leaf.id]) return;
+    const s = useSettingsStore.getState().settings;
+    let claudePath = s.claudePath;
+    if (!claudePath) {
+      try { const r = await window.api.claude.detect(); claudePath = r.path; } catch { /* ignore */ }
+    }
+    if (!claudePath) { toast.warning('Claude não encontrado', 'Defina o caminho do Claude nas Configurações.'); return; }
+    // Garante a conta ativa (CLAUDE_CONFIG_DIR) ANTES do Claude — senão ele cai
+    // no ~/.claude padrão e pode pedir login.
+    const dir = useAccountsStore.getState().dirFor(leaf.claudeAccountId);
+    if (dir) {
+      const setEnv = s.defaultShell === 'cmd'
+        ? `set "CLAUDE_CONFIG_DIR=${dir}"`
+        : s.defaultShell === 'pwsh'
+          ? `$env:CLAUDE_CONFIG_DIR='${dir}'`
+          : `export CLAUDE_CONFIG_DIR="${dir}"`;
+      window.api.pty.write(leaf.terminalId, `${setEnv}\r`);
+    }
+    const cmd = s.defaultShell === 'pwsh' ? `& "${claudePath}"` : `"${claudePath}"`;
+    window.api.pty.write(leaf.terminalId, `${cmd}\r`);
+    await waitForClaudeStart(leaf.id, isCancelled);
+  }
+
+  // Terminais ligados a este por dependência (edge A→B, ambos terminais).
+  function downstreamTerminals(leafId: string): string[] {
+    return canvas.edges
+      .filter((e) => e.from === leafId && leaves.some((l) => l.id === e.to && !!l.terminalId))
+      .map((e) => e.to);
+  }
+
+  // Executa a fila de UM terminal (auto-inicia o Claude se preciso).
+  async function runTerminalQueue(leafId: string, token: { cancel: boolean }) {
     const leaf = leaves.find((l) => l.id === leafId);
-    if (!leaf?.terminalId) { toast.warning('Terminal não iniciado', 'Inicie o Claude/terminal antes de rodar a fila.'); return; }
+    if (!leaf?.terminalId) return;
     const pending = connectedNotes(leafId).filter((n) => !n.done && n.text.trim());
-    if (!pending.length) { toast.warning('Sem tarefas pendentes', 'Adicione tarefas na lista do terminal.'); return; }
-    const token = { cancel: false };
-    queueRef.current = token;
+    if (!pending.length) return;
+    await ensureClaudeRunning(leaf, () => token.cancel);
     for (let i = 0; i < pending.length; i++) {
-      if (token.cancel) break;
+      if (token.cancel) return;
       setQueue({ leafId, noteId: pending[i].id, done: i, total: pending.length });
       window.api.pty.write(leaf.terminalId, pending[i].text + '\r');
       await new Promise((r) => setTimeout(r, 600)); // folga p/ o Claude começar
       await waitForIdle(leafId, () => token.cancel);
       if (!token.cancel) updateNote(tab.id, pending[i].id, { done: true }); // marca o ✓
     }
+  }
+
+  // Roda a fila e encadeia os terminais conectados (A→B→C), evitando ciclos.
+  async function runChainFrom(leafId: string, token: { cancel: boolean }, chain: Set<string>) {
+    if (token.cancel || chain.has(leafId)) return;
+    chain.add(leafId);
+    await runTerminalQueue(leafId, token);
+    if (token.cancel) return;
+    for (const next of downstreamTerminals(leafId)) {
+      if (token.cancel) break;
+      await runChainFrom(next, token, chain);
+    }
+  }
+
+  async function runQueue(leafId: string) {
+    const leaf = leaves.find((l) => l.id === leafId);
+    if (!leaf?.terminalId) { toast.warning('Terminal não iniciado', 'Inicie o terminal antes de rodar a fila.'); return; }
+    const hasTasks = connectedNotes(leafId).some((n) => !n.done && n.text.trim());
+    if (!hasTasks && downstreamTerminals(leafId).length === 0) {
+      toast.warning('Sem tarefas pendentes', 'Adicione tarefas na lista do terminal.');
+      return;
+    }
+    const token = { cancel: false };
+    queueRef.current = token;
+    const chain = new Set<string>();
+    await runChainFrom(leafId, token, chain);
     queueRef.current = null;
     setQueue(null);
-    if (!token.cancel) toast.success('Fila concluída', `${pending.length} tarefa(s) executada(s).`);
+    if (!token.cancel) {
+      toast.success('Fila concluída', chain.size > 1 ? `${chain.size} terminais executados em cadeia.` : 'Tarefas executadas.');
+    }
   }
 
   // Ponto de saída do rect `a` na direção do alvo (tx,ty): escolhe o lado
@@ -368,6 +466,11 @@ export function WorkspaceCanvas({ tab }: { tab: Tab }) {
       <div className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}>
         {/* Conexões (atrás dos cards) */}
         <svg className="pointer-events-none absolute left-0 top-0 overflow-visible" style={{ width: 1, height: 1 }}>
+          <defs>
+            <marker id="dep-arrow" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto" markerUnits="strokeWidth">
+              <path d="M0,0 L6,3 L0,6 Z" fill="var(--accent)" />
+            </marker>
+          </defs>
           {canvas.edges.map((e) => {
             if (!rectExists(e.from, canvas, leaves) || !rectExists(e.to, canvas, leaves)) return null;
             const p = edgePoints(e.from, e.to);
@@ -375,14 +478,16 @@ export function WorkspaceCanvas({ tab }: { tab: Tab }) {
             // "Viva" quando um terminal conectado está com o Claude trabalhando
             // (ou a fila rodando) — anima o fluxo na direção origem → destino.
             const active = [e.from, e.to].some((id) => leaves.some((l) => l.id === id) && (claudeByPane[id] === 'running' || queue?.leafId === id));
+            // Dependência: edge entre DOIS terminais (A→B encadeia a execução).
+            const isDep = leaves.some((l) => l.id === e.from) && leaves.some((l) => l.id === e.to);
             return (
               <g key={e.id} className="pointer-events-auto">
                 <path d={d} fill="none" stroke="transparent" strokeWidth={14} className="cursor-pointer" onClick={() => removeEdge(tab.id, e.id)}>
-                  <title>Clique para remover a conexão</title>
+                  <title>{isDep ? 'Dependência: ao terminar a origem, roda o destino · clique para remover' : 'Clique para remover a conexão'}</title>
                 </path>
-                <path d={d} fill="none" stroke="var(--accent)" strokeWidth={2} strokeOpacity={active ? 0.25 : 0.55} className="pointer-events-none" />
+                <path d={d} fill="none" stroke="var(--accent)" strokeWidth={2} strokeOpacity={active ? 0.25 : 0.55} strokeDasharray={isDep ? '6 5' : undefined} markerEnd={isDep ? 'url(#dep-arrow)' : undefined} className="pointer-events-none" />
                 {active && <path d={d} fill="none" stroke="var(--accent)" strokeWidth={2.5} strokeLinecap="round" className="canvas-edge-flow pointer-events-none" />}
-                <circle cx={p.x2} cy={p.y2} r={active ? 4 : 3.5} fill="var(--accent)" className={`pointer-events-none ${active ? 'claude-dot' : ''}`} />
+                {!isDep && <circle cx={p.x2} cy={p.y2} r={active ? 4 : 3.5} fill="var(--accent)" className={`pointer-events-none ${active ? 'claude-dot' : ''}`} />}
               </g>
             );
           })}
@@ -405,6 +510,7 @@ export function WorkspaceCanvas({ tab }: { tab: Tab }) {
                 leaf={leaf}
                 rect={r}
                 highlight={running}
+                needsApproval={claudeByPane[leaf.id] === 'approval'}
                 onMoveStart={(e) => startMove(leaf.id, false, e)}
                 onResizeStart={(e) => startResize(leaf.id, false, e)}
                 onConnectStart={(e) => startConnect(leaf.id, e)}
@@ -457,6 +563,7 @@ export function WorkspaceCanvas({ tab }: { tab: Tab }) {
         <span className="mx-0.5 h-5 w-px bg-border-subtle" />
         <ToolBtn onClick={addTerminalCard} title="Adicionar terminal"><TerminalSquare size={15} /></ToolBtn>
         <ToolBtn onClick={addNoteCard} title="Adicionar nota / briefing"><StickyNote size={15} /></ToolBtn>
+        <ToolBtn onClick={() => setWtModal({ name: '', busy: false })} title="Novo agente em worktree isolada (git)"><GitBranch size={15} /></ToolBtn>
         <span className="mx-0.5 h-5 w-px bg-border-subtle" />
         <ToolBtn onClick={() => setView((v) => { const n = { ...v, zoom: clamp(v.zoom * 0.89, MIN_ZOOM, MAX_ZOOM) }; queuePersistView(n); return n; })} title="Diminuir zoom"><Minus size={15} /></ToolBtn>
         <span className="min-w-[42px] text-center text-[11px] font-semibold tabular-nums text-text-muted">{Math.round(view.zoom * 100)}%</span>
@@ -470,6 +577,42 @@ export function WorkspaceCanvas({ tab }: { tab: Tab }) {
 
       {/* Menu de contexto */}
       {menu && <ContextMenu sx={menu.sx} sy={menu.sy} items={menu.items} onClose={() => setMenu(null)} />}
+
+      {/* Modal: novo agente em worktree */}
+      {wtModal && (
+        <div
+          className="absolute inset-0 z-[40] flex items-center justify-center bg-black/30 backdrop-blur-sm"
+          onMouseDown={() => { if (!wtModal.busy) setWtModal(null); }}
+        >
+          <div className="w-[min(380px,90vw)] rounded-xl border border-border-default bg-bg-overlay p-4 shadow-2xl" onMouseDown={(e) => e.stopPropagation()}>
+            <div className="mb-1.5 flex items-center gap-2 text-[13px] font-semibold text-text-primary">
+              <GitBranch size={15} className="text-accent" /> Novo agente em worktree
+            </div>
+            <p className="mb-3 text-[11px] leading-relaxed text-text-muted">
+              Cria uma cópia isolada do projeto numa branch nova — o Claude trabalha sem conflitar com os outros agentes do canvas.
+            </p>
+            <input
+              autoFocus
+              value={wtModal.name}
+              onChange={(e) => setWtModal({ ...wtModal, name: e.target.value })}
+              onKeyDown={(e) => { if (e.key === 'Enter') void createWorktree(); else if (e.key === 'Escape') setWtModal(null); }}
+              placeholder="nome da branch (ex.: feature/login)"
+              className="w-full rounded-lg border border-border-subtle bg-bg-base px-2.5 py-1.5 text-[12px] text-text-primary outline-none focus:border-accent"
+            />
+            <div className="mt-3 flex justify-end gap-2">
+              <button onClick={() => setWtModal(null)} className="rounded-lg px-3 py-1.5 text-[12px] text-text-secondary transition-colors hover:bg-bg-hover">Cancelar</button>
+              <button
+                onClick={() => void createWorktree()}
+                disabled={wtModal.busy || !wtModal.name.trim()}
+                className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold transition-all hover:brightness-110 disabled:opacity-40"
+                style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
+              >
+                {wtModal.busy ? <Loader2 size={13} className="animate-spin" /> : <GitBranch size={13} />} Criar agente
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -661,23 +804,25 @@ function ConnectHandles({ onStart }: { onStart: (e: React.MouseEvent) => void })
 }
 
 function TerminalCard({
-  tabId, leaf, rect, highlight, onMoveStart, onResizeStart, onConnectStart, onClose,
+  tabId, leaf, rect, highlight, needsApproval, onMoveStart, onResizeStart, onConnectStart, onClose,
 }: {
   tabId: string;
   leaf: PaneLeaf;
   rect: CanvasRect;
   highlight: boolean;
+  needsApproval?: boolean;
   onMoveStart: (e: React.MouseEvent) => void;
   onResizeStart: (e: React.MouseEvent) => void;
   onConnectStart: (e: React.MouseEvent) => void;
   onClose: () => void;
 }) {
   const color = leaf.customColor ?? (leaf.projectName ? getProjectColor(leaf.projectName).border : 'var(--accent)');
+  const borderColor = needsApproval ? 'var(--warning)' : highlight ? 'var(--accent)' : `color-mix(in srgb, ${color} 35%, var(--border-subtle))`;
   return (
-    <div data-canvas-card data-card-id={leaf.id} className="group/card absolute" style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}>
+    <div data-canvas-card data-card-id={leaf.id} className={`group/card absolute ${needsApproval ? 'claude-dot' : ''}`} style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}>
       <div
         className="flex h-full w-full flex-col overflow-hidden rounded-xl border bg-bg-surface shadow-xl"
-        style={{ borderColor: highlight ? 'var(--accent)' : `color-mix(in srgb, ${color} 35%, var(--border-subtle))` }}
+        style={{ borderColor, boxShadow: needsApproval ? '0 0 0 2px var(--warning), 0 10px 30px -10px color-mix(in srgb, var(--warning) 50%, transparent)' : undefined }}
       >
         <div
           onMouseDown={onMoveStart}

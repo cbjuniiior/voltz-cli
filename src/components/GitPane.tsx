@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   GitBranch, GitCommit, Plus, Minus, RefreshCw, ArrowUp, ArrowDown,
-  FileText, Loader2, Check,
+  FileText, Loader2, Check, Sparkles,
 } from 'lucide-react';
 import type { GitFileStatus } from '@shared/types';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useGitStore } from '@/stores/git';
+import { useAccountsStore } from '@/stores/claudeAccounts';
 import { useEditorStore } from '@/stores/editor';
 import { collectLeaves } from '@/lib/layoutTree';
 import { toast } from '@/stores/toasts';
@@ -58,6 +59,7 @@ export function GitPane() {
   const [status, setStatus] = useState<GitStatus>(EMPTY);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [generating, setGenerating] = useState(false);
 
   const refresh = useCallback(async () => {
     if (!projectPath) { setStatus(EMPTY); return; }
@@ -104,6 +106,22 @@ export function GitPane() {
     if (!projectPath || !message.trim() || staged.length === 0) return;
     const ok = await run('Falha no commit', () => window.api.git.commit(projectPath, message));
     if (ok) { setMessage(''); toast.success('Commit criado', `${staged.length} arquivo(s)`); }
+  }
+
+  // Gera a mensagem de commit com o Claude a partir do diff do que está no stage.
+  async function generateMessage() {
+    if (!projectPath || generating || staged.length === 0) return;
+    setGenerating(true);
+    try {
+      const diff = await window.api.git.diff(projectPath, true);
+      if (!diff.trim()) { toast.warning('Nada no stage', 'Adicione arquivos ao stage primeiro.'); return; }
+      const configDir = useAccountsStore.getState().dirFor(undefined) || undefined;
+      const res = await window.api.claude.commitMessage({ diff, cwd: projectPath, configDir });
+      if (res.ok) { setMessage(res.message); toast.success('Mensagem gerada', 'Revise e ajuste se quiser.'); }
+      else toast.error('Não consegui gerar a mensagem', res.error);
+    } finally {
+      setGenerating(false);
+    }
   }
 
   async function push() {
@@ -188,14 +206,27 @@ export function GitPane() {
 
       {/* Commit + remoto */}
       <div className="shrink-0 border-t border-border-subtle p-2.5">
-        <textarea
-          value={message}
-          onChange={(e) => setMessage(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) commit(); }}
-          placeholder="Mensagem do commit…  (Ctrl+Enter)"
-          rows={2}
-          className="w-full resize-none rounded-lg border border-border-subtle bg-bg-base px-2.5 py-2 text-[12px] text-text-primary outline-none transition-colors focus:border-accent"
-        />
+        <div className="relative">
+          <textarea
+            value={message}
+            onChange={(e) => setMessage(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) commit(); }}
+            placeholder="Mensagem do commit…  (Ctrl+Enter)"
+            rows={2}
+            className="w-full resize-none rounded-lg border border-border-subtle bg-bg-base py-2 pl-2.5 pr-[88px] text-[12px] text-text-primary outline-none transition-colors focus:border-accent"
+          />
+          {staged.length > 0 && (
+            <button
+              onClick={generateMessage}
+              disabled={generating}
+              title="Gerar a mensagem de commit com o Claude (a partir do que está no stage)"
+              className="absolute right-1.5 top-1.5 flex h-6 items-center gap-1 rounded-md px-2 text-[10px] font-bold transition-all hover:brightness-110 disabled:opacity-50"
+              style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+            >
+              {generating ? <Loader2 size={11} className="animate-spin" /> : <Sparkles size={11} />} IA
+            </button>
+          )}
+        </div>
         <div className="mt-2 flex items-center gap-1.5">
           <button
             onClick={commit}

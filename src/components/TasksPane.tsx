@@ -251,14 +251,15 @@ export function TasksView({ pipActive = false, onTogglePip }: { pipActive?: bool
             <button
               onClick={submit}
               disabled={!text.trim()}
-              className="ml-auto flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11.5px] font-semibold transition-all hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-30"
+              title="Adicionar tarefa (Enter)"
+              className="ml-auto flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-30"
               style={{
                 background: 'var(--accent)',
                 color: 'var(--accent-fg)',
                 boxShadow: '0 2px 8px -3px color-mix(in srgb, var(--accent) 60%, transparent)',
               }}
             >
-              <Plus size={13} /> Adicionar
+              <Plus size={16} />
             </button>
           </div>
           {addProject && (

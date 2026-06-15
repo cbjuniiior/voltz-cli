@@ -2,8 +2,11 @@ import { ipcMain } from 'electron';
 import { detectClaude } from '../services/claudeDetect';
 import { listClaudeSessions, listAllClaudeSessions, getClaudeUsage, getCurrentModel } from '../services/claudeSessions';
 import { defaultClaudeDir, createAccountDir, removeAccountDir, getAccountIdentity } from '../services/claudeAccounts';
+import { generateCommitMessage } from '../services/claudeCommit';
 
 export function registerClaudeIpc() {
+  ipcMain.handle('claude:commitMessage', async (_evt, opts: { diff: string; cwd: string; configDir?: string }) =>
+    generateCommitMessage(opts.diff, opts.cwd, opts.configDir));
   ipcMain.handle('claude:detect', async () => detectClaude());
   ipcMain.handle('claude:sessions', async (_evt, projectPath: string) => listClaudeSessions(projectPath));
   ipcMain.handle('claude:allSessions', async (_evt, limit?: number) => listAllClaudeSessions(limit));

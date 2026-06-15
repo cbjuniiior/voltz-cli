@@ -1,5 +1,7 @@
 import { ipcMain } from 'electron';
 import { spawn } from 'node:child_process';
+import path from 'node:path';
+import fs from 'node:fs';
 
 function runGit(args: string[], cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
@@ -114,6 +116,12 @@ export function registerGitIpc() {
     return { ok: true as const };
   });
 
+  ipcMain.handle('git:diff', async (_evt, root: string, staged: boolean): Promise<string> => {
+    const args = staged ? ['diff', '--staged'] : ['diff'];
+    const res = await runGit(args, root);
+    return res.code === 0 ? res.stdout : '';
+  });
+
   ipcMain.handle('git:push', async (_evt, root: string) => {
     const res = await runGit(['push'], root);
     if (res.code !== 0) return { ok: false as const, error: (res.stderr || res.stdout).trim() || 'Falha no push.' };
@@ -123,6 +131,48 @@ export function registerGitIpc() {
   ipcMain.handle('git:pull', async (_evt, root: string) => {
     const res = await runGit(['pull'], root);
     if (res.code !== 0) return { ok: false as const, error: (res.stderr || res.stdout).trim() || 'Falha no pull.' };
+    return { ok: true as const };
+  });
+
+  // ===== Git worktrees (agentes isolados no mesmo repo) =====
+  ipcMain.handle('git:worktreeList', async (_evt, root: string): Promise<Array<{ path: string; branch: string | null }>> => {
+    const res = await runGit(['worktree', 'list', '--porcelain'], root);
+    if (res.code !== 0) return [];
+    const list: Array<{ path: string; branch: string | null }> = [];
+    let cur: { path: string; branch: string | null } | null = null;
+    for (const line of res.stdout.split('\n')) {
+      if (line.startsWith('worktree ')) {
+        if (cur) list.push(cur);
+        cur = { path: line.slice(9).trim(), branch: null };
+      } else if (line.startsWith('branch ') && cur) {
+        cur.branch = line.slice(7).trim().replace('refs/heads/', '');
+      }
+    }
+    if (cur) list.push(cur);
+    return list;
+  });
+
+  ipcMain.handle('git:worktreeAdd', async (_evt, root: string, name: string) => {
+    const branch = (name || '').trim().replace(/\s+/g, '-').replace(/[^\w./-]/g, '').replace(/^[-/]+|[-/]+$/g, '');
+    if (!branch) return { ok: false as const, error: 'Nome inválido para a branch.' };
+    const top = await runGit(['rev-parse', '--show-toplevel'], root);
+    if (top.code !== 0) return { ok: false as const, error: 'Esta pasta não é um repositório git.' };
+    const repoRoot = top.stdout.trim() || root;
+    const repoName = path.basename(repoRoot);
+    const wtParent = path.join(path.dirname(repoRoot), `${repoName}.worktrees`);
+    const wtPath = path.join(wtParent, branch.replace(/\//g, '-'));
+    if (fs.existsSync(wtPath)) return { ok: false as const, error: 'Já existe um worktree com esse nome.' };
+    try { fs.mkdirSync(wtParent, { recursive: true }); } catch { /* ignore */ }
+    const branchExists = (await runGit(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repoRoot)).code === 0;
+    const args = branchExists ? ['worktree', 'add', wtPath, branch] : ['worktree', 'add', wtPath, '-b', branch];
+    const res = await runGit(args, repoRoot);
+    if (res.code !== 0) return { ok: false as const, error: (res.stderr || res.stdout).trim() || 'Falha ao criar o worktree.' };
+    return { ok: true as const, path: wtPath, branch };
+  });
+
+  ipcMain.handle('git:worktreeRemove', async (_evt, root: string, wtPath: string) => {
+    const res = await runGit(['worktree', 'remove', '--force', wtPath], root);
+    if (res.code !== 0) return { ok: false as const, error: (res.stderr || res.stdout).trim() || 'Falha ao remover o worktree.' };
     return { ok: true as const };
   });
 }

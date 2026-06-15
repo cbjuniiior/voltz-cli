@@ -37,6 +37,7 @@ const api: IpcApi = {
     allSessions: (limit) => ipcRenderer.invoke('claude:allSessions', limit),
     usage: (configDir) => ipcRenderer.invoke('claude:usage', configDir),
     currentModel: (projectPath, configDir) => ipcRenderer.invoke('claude:currentModel', projectPath, configDir),
+    commitMessage: (opts) => ipcRenderer.invoke('claude:commitMessage', opts),
   },
   accounts: {
     defaultDir: () => ipcRenderer.invoke('accounts:defaultDir'),
@@ -88,6 +89,9 @@ const api: IpcApi = {
     install: (projectPath, skillId, body) => ipcRenderer.invoke('skills:install', projectPath, skillId, body),
     listInstalled: (projectPath) => ipcRenderer.invoke('skills:listInstalled', projectPath),
     uninstall: (projectPath, skillId) => ipcRenderer.invoke('skills:uninstall', projectPath, skillId),
+    listGlobal: (configDir) => ipcRenderer.invoke('skills:listGlobal', configDir),
+    installGlobalFromRepo: (spec, dirs) => ipcRenderer.invoke('skills:installGlobalFromRepo', spec, dirs),
+    uninstallGlobal: (skillIds, dirs) => ipcRenderer.invoke('skills:uninstallGlobal', skillIds, dirs),
   },
   files: {
     stat: (root, target) => ipcRenderer.invoke('files:stat', root, target),
@@ -115,8 +119,12 @@ const api: IpcApi = {
     stage: (root, paths) => ipcRenderer.invoke('git:stage', root, paths),
     unstage: (root, paths) => ipcRenderer.invoke('git:unstage', root, paths),
     commit: (root, message) => ipcRenderer.invoke('git:commit', root, message),
+    diff: (root, staged) => ipcRenderer.invoke('git:diff', root, staged),
     push: (root) => ipcRenderer.invoke('git:push', root),
     pull: (root) => ipcRenderer.invoke('git:pull', root),
+    worktreeList: (root) => ipcRenderer.invoke('git:worktreeList', root),
+    worktreeAdd: (root, name) => ipcRenderer.invoke('git:worktreeAdd', root, name),
+    worktreeRemove: (root, wtPath) => ipcRenderer.invoke('git:worktreeRemove', root, wtPath),
   },
   browser: {
     clearCache: () => ipcRenderer.invoke('browser:clearCache'),

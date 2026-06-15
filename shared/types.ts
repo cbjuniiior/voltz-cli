@@ -1,5 +1,11 @@
 export type ShellKind = 'pwsh' | 'cmd' | 'bash';
 
+/** Como uma skill global é baixada do GitHub e materializada em <configDir>/skills/. */
+export type GlobalInstallSpec =
+  | { mode: 'folder'; id: string; owner: string; repo: string; branch: string; path: string; mdOnly?: boolean }
+  | { mode: 'folder-of-skills'; owner: string; repo: string; branch: string; path: string; only?: string[] }
+  | { mode: 'design-file'; id: string; label: string; owner: string; repo: string; branch: string; path: string };
+
 export interface ProjectCustomization {
   /** key = project.path */
   alias?: string;
@@ -213,6 +219,9 @@ export interface IpcApi {
       error?: string;
     }>;
     currentModel: (projectPath: string, configDir?: string) => Promise<string | null>;
+    /** Gera uma mensagem de commit a partir do diff (roda `claude -p`). */
+    commitMessage: (opts: { diff: string; cwd: string; configDir?: string }) =>
+      Promise<{ ok: true; message: string } | { ok: false; error: string }>;
   };
   accounts: {
     defaultDir: () => Promise<string>;
@@ -261,6 +270,13 @@ export interface IpcApi {
     install: (projectPath: string, skillId: string, body: string) => Promise<{ ok: true } | { ok: false; error: string }>;
     listInstalled: (projectPath: string) => Promise<string[]>;
     uninstall: (projectPath: string, skillId: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+    /** Lista ids de skills globais instaladas no config dir de uma conta. */
+    listGlobal: (configDir: string) => Promise<string[]>;
+    /** Baixa do GitHub e instala uma skill em todos os config dirs informados. */
+    installGlobalFromRepo: (spec: GlobalInstallSpec, dirs: string[]) =>
+      Promise<{ ok: true; installedIds: string[]; accounts: number } | { ok: false; error: string }>;
+    /** Remove skills globais (ids) de todos os config dirs informados. */
+    uninstallGlobal: (skillIds: string[], dirs: string[]) => Promise<{ ok: true } | { ok: false; error: string }>;
   };
   files: {
     stat: (root: string, target: string) => Promise<{ exists: boolean; isDir: boolean; size: number; mtimeMs: number }>;
@@ -299,8 +315,12 @@ export interface IpcApi {
     stage: (root: string, paths: string[]) => Promise<{ ok: true } | { ok: false; error: string }>;
     unstage: (root: string, paths: string[]) => Promise<{ ok: true } | { ok: false; error: string }>;
     commit: (root: string, message: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+    diff: (root: string, staged: boolean) => Promise<string>;
     push: (root: string) => Promise<{ ok: true } | { ok: false; error: string }>;
     pull: (root: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+    worktreeList: (root: string) => Promise<Array<{ path: string; branch: string | null }>>;
+    worktreeAdd: (root: string, name: string) => Promise<{ ok: true; path: string; branch: string } | { ok: false; error: string }>;
+    worktreeRemove: (root: string, wtPath: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   };
   browser: {
     clearCache: () => Promise<{ ok: true }>;
