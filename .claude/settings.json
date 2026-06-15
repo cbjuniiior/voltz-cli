@@ -1,0 +1,43 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(grep -o \"function Rx\\(\\\\$\\).\\\\{0,200\\\\}\\\\|Rx=\\(\\\\$\\)=>.\\\\{0,200\\\\}\\\\|Rx\\(\\\\$\\){.\\\\{0,200\\\\}\" node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs)",
+      "Bash(grep -o \"Rx=[^;]\\\\{0,150\\\\}\\\\|function Rx[^}]\\\\{0,150\\\\}}\" node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs)",
+      "Bash(echo \"EXIT: $?\")",
+      "Bash(node -e ' *)",
+      "Bash(grep -rln \"react-markdown\\\\|remark-gfm\" --include=*.ts --include=*.tsx src electron shared)",
+      "Bash(ls electron-builder.yml electron-builder.json)",
+      "Bash(grep -rln \"asarUnpack\\\\|anthropic\" electron-builder.* package.json)",
+      "Bash(cd \"c:\\\\Users\\\\Cassio\\\\Documents\\\\Projetos IA\\\\Aplicativo CLI Bona\" && rm -f electron/ipc/chat.ts electron/services/chatManager.ts src/components/ChatPane.tsx src/stores/chat.ts && echo \"deleted\" && ls electron/ipc/chat.ts electron/services/chatManager.ts src/components/ChatPane.tsx src/stores/chat.ts 2>&1)",
+      "Bash(break)",
+      "Bash(powershell.exe -NoProfile -Command '\\(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq '\\\\''electron.exe'\\\\'' -and $_.CommandLine -like '\\\\''*Aplicativo CLI Bona*'\\\\'' } | Measure-Object\\).Count')",
+      "Bash(node -e \"const p=require\\('./package.json'\\); console.log\\(JSON.stringify\\(p.scripts,null,2\\)\\)\")",
+      "PowerShell(Get-Process electron,node -ErrorAction SilentlyContinue | Select-Object Id,ProcessName,StartTime | Format-Table -AutoSize; Write-Output \"---vite porta 5173---\"; \\(Test-NetConnection -ComputerName localhost -Port 5173 -WarningAction SilentlyContinue\\).TcpTestSucceeded)",
+      "PowerShell(Stop-Process -Name electron -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2; Write-Output \"electron encerrado\"; \\(Test-NetConnection -ComputerName localhost -Port 5173 -WarningAction SilentlyContinue\\).TcpTestSucceeded)",
+      "Bash(powershell -NoProfile -Command \"\\(Get-Process electron -ErrorAction SilentlyContinue | Measure-Object\\).Count\")",
+      "PowerShell($vite = \\(Test-NetConnection -ComputerName localhost -Port 5173 -WarningAction SilentlyContinue\\).TcpTestSucceeded; Write-Output \"vite 5173: $vite\"; $el = \\(Get-Process electron -ErrorAction SilentlyContinue | Measure-Object\\).Count; Write-Output \"electron procs: $el\")",
+      "PowerShell(Stop-Process -Name electron -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2; \"vite 5173: \" + \\(Test-NetConnection -ComputerName localhost -Port 5173 -WarningAction SilentlyContinue\\).TcpTestSucceeded)",
+      "Read(//c/Users/Cassio/**)",
+      "Bash(node -e \"try{const f=require\\('os'\\).homedir\\(\\)+'/.claude.json';const j=require\\(f\\);console.log\\(Object.keys\\(j\\).join\\('\\\\n'\\)\\)}catch\\(e\\){console.log\\('erro',e.message\\)}\")",
+      "PowerShell(\"vite 5173: \" + \\(Test-NetConnection -ComputerName localhost -Port 5173 -WarningAction SilentlyContinue\\).TcpTestSucceeded)",
+      "Bash(echo \"exit: $?\")",
+      "Bash(node scripts/launch-electron.js)",
+      "Bash(powershell -NoProfile -Command \"Stop-Process -Name electron -Force -ErrorAction SilentlyContinue\")",
+      "Bash(node -e \"const t=require\\('./tsconfig.electron.json'\\); console.log\\('outDir:', t.compilerOptions.outDir\\)\")",
+      "Bash(node -e \"const net=require\\('net'\\);const s=net.connect\\(5173,'localhost'\\);s.on\\('connect',\\(\\)=>{console.log\\('vite 5173: UP'\\);s.end\\(\\)}\\);s.on\\('error',\\(\\)=>console.log\\('vite 5173: DOWN'\\)\\)\")",
+      "Bash(node -e \"const net=require\\('net'\\);const s=net.connect\\(5173,'localhost'\\);s.on\\('connect',\\(\\)=>{console.log\\('vite: UP'\\);s.end\\(\\)}\\);s.on\\('error',\\(\\)=>console.log\\('vite: DOWN'\\)\\)\")",
+      "Bash(node -e \"const fs=require\\('fs'\\),path=require\\('path'\\);const l=path.join\\(process.env.APPDATA,'voltz-cli','voltz-diag.log'\\);console.log\\(fs.existsSync\\(l\\)?fs.readFileSync\\(l,'utf8'\\).split\\('\\\\n'\\).filter\\(x=>x.includes\\('did-finish-load'\\)||x.includes\\('render-process'\\)||x.includes\\('uncaught'\\)\\).slice\\(-3\\).join\\('\\\\n'\\):'\\(sem log\\)'\\)\")",
+      "PowerShell(Get-Process electron -ErrorAction SilentlyContinue | Sort-Object CPU -Descending | Select-Object Id, @{N='CPUs';E={[math]::Round\\($_.CPU,1\\)}}, @{N='RAM_MB';E={[math]::Round\\($_.WorkingSet/1MB\\)}}, @{N='Threads';E={$_.Threads.Count}} | Format-Table -AutoSize)",
+      "Bash(echo \"===EXIT $?===\")",
+      "Skill(run)",
+      "Skill(run:*)",
+      "Bash(ls .claude/skills)",
+      "Bash(grep -m1 '^description:' .claude/skills/*/SKILL.md)",
+      "PowerShell($conns = Get-NetTCPConnection -LocalPort 5173 -State Listen -ErrorAction SilentlyContinue; if \\($conns\\) { $conns | ForEach-Object { $p = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue; [PSCustomObject]@{ PID=$_.OwningProcess; Name=$p.Name; Path=$p.Path } } | Format-List } else { \"Porta 5173 livre\" }; \"--- ELECTRON PROCS ---\"; Get-Process electron -ErrorAction SilentlyContinue | Select-Object Id, Name | Format-Table -AutoSize)",
+      "Bash(node -e \"const p=require\\('./package.json'\\); console.log\\('versão atual:', p.version\\)\")",
+      "Bash(git config *)",
+      "Bash(git init *)",
+      "Bash(git add *)"
+    ]
+  }
+}

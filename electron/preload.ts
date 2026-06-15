@@ -1,0 +1,140 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { IpcApi, PtyCreateOptions, DevServerState } from '../shared/types';
+
+const api: IpcApi = {
+  pty: {
+    create: (opts: PtyCreateOptions) => ipcRenderer.invoke('pty:create', opts),
+    write: (id, data) => ipcRenderer.send('pty:write', id, data),
+    resize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
+    kill: (id) => ipcRenderer.send('pty:kill', id),
+    onData: (cb) => {
+      const listener = (_: unknown, id: string, data: string) => cb(id, data);
+      ipcRenderer.on('pty:data', listener);
+      return () => ipcRenderer.removeListener('pty:data', listener);
+    },
+    onExit: (cb) => {
+      const listener = (_: unknown, id: string, code: number) => cb(id, code);
+      ipcRenderer.on('pty:exit', listener);
+      return () => ipcRenderer.removeListener('pty:exit', listener);
+    },
+  },
+  projects: {
+    scan: (roots) => ipcRenderer.invoke('projects:scan', roots),
+    readDir: (dirPath) => ipcRenderer.invoke('projects:readDir', dirPath),
+  },
+  clipboard: {
+    getImage: () => ipcRenderer.invoke('clipboard:getImage'),
+    saveImage: (base64, ext) => ipcRenderer.invoke('clipboard:saveImage', base64, ext),
+    writeText: (text) => ipcRenderer.invoke('clipboard:writeText', text),
+    readText: () => ipcRenderer.invoke('clipboard:readText'),
+  },
+  transcribe: {
+    audio: (audioBase64, mime, opts) => ipcRenderer.invoke('transcribe:audio', audioBase64, mime, opts),
+  },
+  claude: {
+    detect: () => ipcRenderer.invoke('claude:detect'),
+    sessions: (projectPath) => ipcRenderer.invoke('claude:sessions', projectPath),
+    allSessions: (limit) => ipcRenderer.invoke('claude:allSessions', limit),
+    usage: (configDir) => ipcRenderer.invoke('claude:usage', configDir),
+    currentModel: (projectPath, configDir) => ipcRenderer.invoke('claude:currentModel', projectPath, configDir),
+  },
+  accounts: {
+    defaultDir: () => ipcRenderer.invoke('accounts:defaultDir'),
+    createDir: (id) => ipcRenderer.invoke('accounts:createDir', id),
+    removeDir: (dir) => ipcRenderer.invoke('accounts:removeDir', dir),
+    identity: (dir) => ipcRenderer.invoke('accounts:identity', dir),
+  },
+  dialog: {
+    pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
+  },
+  store: {
+    get: (key) => ipcRenderer.invoke('store:get', key),
+    set: (key, value) => ipcRenderer.invoke('store:set', key, value),
+    onChanged: (cb) => {
+      const listener = (_: unknown, key: string, value: unknown) => cb(key, value);
+      ipcRenderer.on('store:changed', listener);
+      return () => ipcRenderer.removeListener('store:changed', listener);
+    },
+  },
+  pip: {
+    openTasks: () => ipcRenderer.invoke('pip:openTasks'),
+    closeTasks: () => ipcRenderer.invoke('pip:closeTasks'),
+    onClosed: (cb) => {
+      const listener = () => cb();
+      ipcRenderer.on('pip:closed', listener);
+      return () => ipcRenderer.removeListener('pip:closed', listener);
+    },
+    openProjectInMain: (name, projectPath) => ipcRenderer.invoke('window:openProjectInMain', name, projectPath),
+    onOpenProject: (cb) => {
+      const listener = (_: unknown, name: string, projectPath: string) => cb(name, projectPath);
+      ipcRenderer.on('open-project', listener);
+      return () => ipcRenderer.removeListener('open-project', listener);
+    },
+  },
+  devServer: {
+    start: (projectPath, opts) => ipcRenderer.invoke('devServer:start', projectPath, opts),
+    stop: (projectPath) => ipcRenderer.invoke('devServer:stop', projectPath),
+    status: (projectPath) => ipcRenderer.invoke('devServer:status', projectPath),
+    listAll: () => ipcRenderer.invoke('devServer:listAll'),
+    scripts: (projectPath) => ipcRenderer.invoke('devServer:scripts', projectPath),
+    openUrl: (url) => ipcRenderer.invoke('devServer:openUrl', url),
+    onUpdate: (cb) => {
+      const listener = (_: unknown, state: DevServerState) => cb(state);
+      ipcRenderer.on('devServer:update', listener);
+      return () => ipcRenderer.removeListener('devServer:update', listener);
+    },
+  },
+  skills: {
+    install: (projectPath, skillId, body) => ipcRenderer.invoke('skills:install', projectPath, skillId, body),
+    listInstalled: (projectPath) => ipcRenderer.invoke('skills:listInstalled', projectPath),
+    uninstall: (projectPath, skillId) => ipcRenderer.invoke('skills:uninstall', projectPath, skillId),
+  },
+  files: {
+    stat: (root, target) => ipcRenderer.invoke('files:stat', root, target),
+    read: (root, target) => ipcRenderer.invoke('files:read', root, target),
+    write: (root, target, content, opts) => ipcRenderer.invoke('files:write', root, target, content, opts),
+    create: (root, target, kind) => ipcRenderer.invoke('files:create', root, target, kind),
+    delete: (root, target) => ipcRenderer.invoke('files:delete', root, target),
+    rename: (root, fromTarget, toTarget) => ipcRenderer.invoke('files:rename', root, fromTarget, toTarget),
+    listAll: (root) => ipcRenderer.invoke('files:listAll', root),
+    search: (root, query, opts) => ipcRenderer.invoke('files:search', root, query, opts),
+    watchStart: (root) => ipcRenderer.invoke('files:watch:start', root),
+    watchStop: (root) => ipcRenderer.invoke('files:watch:stop', root),
+    onWatchEvent: (cb) => {
+      const listener = (_: unknown, payload: { root: string; event: 'add' | 'addDir' | 'change' | 'unlink' | 'unlinkDir'; path: string }) => cb(payload);
+      ipcRenderer.on('files:watch:event', listener);
+      return () => ipcRenderer.removeListener('files:watch:event', listener);
+    },
+    gitDiff: (root, target) => ipcRenderer.invoke('files:gitDiff', root, target),
+  },
+  git: {
+    info: (root) => ipcRenderer.invoke('git:info', root),
+    branches: (root) => ipcRenderer.invoke('git:branches', root),
+    checkout: (root, branch) => ipcRenderer.invoke('git:checkout', root, branch),
+    status: (root) => ipcRenderer.invoke('git:status', root),
+    stage: (root, paths) => ipcRenderer.invoke('git:stage', root, paths),
+    unstage: (root, paths) => ipcRenderer.invoke('git:unstage', root, paths),
+    commit: (root, message) => ipcRenderer.invoke('git:commit', root, message),
+    push: (root) => ipcRenderer.invoke('git:push', root),
+    pull: (root) => ipcRenderer.invoke('git:pull', root),
+  },
+  browser: {
+    clearCache: () => ipcRenderer.invoke('browser:clearCache'),
+  },
+  app: {
+    platform: process.platform,
+  },
+  system: {
+    openInExplorer: (target) => ipcRenderer.invoke('system:openInExplorer', target),
+    metrics: () => ipcRenderer.invoke('system:metrics'),
+  },
+  shortcuts: {
+    onInvoke: (cb: (action: string) => void) => {
+      const listener = (_: unknown, action: string) => cb(action);
+      ipcRenderer.on('shortcut:invoke', listener);
+      return () => ipcRenderer.removeListener('shortcut:invoke', listener);
+    },
+  },
+};
+
+contextBridge.exposeInMainWorld('api', api);
