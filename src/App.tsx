@@ -23,6 +23,7 @@ import { Dashboard } from './components/Dashboard';
 import { SettingsModal } from './components/SettingsModal';
 import { CommandPalette } from './components/CommandPalette';
 import { ToastContainer } from './components/ToastContainer';
+import { UpdateBanner } from './components/UpdateBanner';
 import { LayoutPickerModal, type LayoutId } from './components/LayoutPickerModal';
 import { useSettingsStore } from './stores/settings';
 import { useWorkspaceStore } from './stores/workspace';
@@ -39,6 +40,7 @@ import { ensureNotifyPermission, notifySystem } from './lib/notify';
 import { usePomodoroStore } from './stores/pomodoro';
 import { useProjectCustomStore, selectCustom, DEFAULT_CUSTOM } from './stores/projectCustom';
 import { useDevServersStore } from './stores/devServers';
+import { useUpdateStore } from './stores/update';
 import { applyTheme, watchSystemTheme } from './lib/theme';
 import { collectLeaves } from './lib/layoutTree';
 import { getProjectColor } from './lib/projectColors';
@@ -157,6 +159,7 @@ export function App() {
     void useWorkspaceProfilesStore.getState().load();
     void useAccountsStore.getState().load();
     void useAppUsageStore.getState().load();
+    useUpdateStore.getState().init();
     ensureNotifyPermission();
     const unbind = useDevServersStore.getState().bind();
     // Wire the file watcher's events into the editor store so open buffers
@@ -538,6 +541,7 @@ export function App() {
         );
       })()}
 
+      <UpdateBanner />
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <CommandPalette
         open={paletteOpen}

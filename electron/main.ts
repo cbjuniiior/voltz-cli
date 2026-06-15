@@ -266,6 +266,9 @@ app.whenReady().then(async () => {
   registerGitIpc();
   registerSystemIpc();
   registerDialogIpc();
+  // Registra os handlers de update ANTES de abrir a janela — senão o renderer
+  // pode chamar 'updates:current' antes do handler existir. (Updater real é no-op em dev.)
+  initAutoUpdate();
 
   ipcMain.handle('browser:clearCache', async () => {
     try {
@@ -292,9 +295,6 @@ app.whenReady().then(async () => {
     }
   });
   await createWindow();
-
-  // Verifica/baixa atualizações (no-op em dev).
-  initAutoUpdate();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

@@ -1,5 +1,14 @@
 export type ShellKind = 'pwsh' | 'cmd' | 'bash';
 
+/** Estado do auto-update, enviado do main para a UI. */
+export interface UpdateStatus {
+  state: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'error';
+  version?: string;
+  /** 0–100, durante 'downloading'. */
+  percent?: number;
+  message?: string;
+}
+
 /** Como uma skill global é baixada do GitHub e materializada em <configDir>/skills/. */
 export type GlobalInstallSpec =
   | { mode: 'folder'; id: string; owner: string; repo: string; branch: string; path: string; mdOnly?: boolean }
@@ -277,6 +286,18 @@ export interface IpcApi {
       Promise<{ ok: true; installedIds: string[]; accounts: number } | { ok: false; error: string }>;
     /** Remove skills globais (ids) de todos os config dirs informados. */
     uninstallGlobal: (skillIds: string[], dirs: string[]) => Promise<{ ok: true } | { ok: false; error: string }>;
+  };
+  updates: {
+    /** Recebe atualizações de estado do auto-update. Retorna unsubscribe. */
+    onStatus: (cb: (status: UpdateStatus) => void) => () => void;
+    /** Versão atual do app instalado. */
+    current: () => Promise<{ version: string }>;
+    /** Dispara uma verificação manual de atualização. */
+    check: () => Promise<void>;
+    /** Reinicia e instala a atualização já baixada. */
+    quitAndInstall: () => Promise<void>;
+    /** Apenas dev: simula um update pra pré-visualizar o banner. */
+    simulate: (version: string) => Promise<void>;
   };
   files: {
     stat: (root: string, target: string) => Promise<{ exists: boolean; isDir: boolean; size: number; mtimeMs: number }>;

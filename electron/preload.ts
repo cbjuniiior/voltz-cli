@@ -93,6 +93,17 @@ const api: IpcApi = {
     installGlobalFromRepo: (spec, dirs) => ipcRenderer.invoke('skills:installGlobalFromRepo', spec, dirs),
     uninstallGlobal: (skillIds, dirs) => ipcRenderer.invoke('skills:uninstallGlobal', skillIds, dirs),
   },
+  updates: {
+    onStatus: (cb) => {
+      const listener = (_: unknown, status: import('../shared/types').UpdateStatus) => cb(status);
+      ipcRenderer.on('updates:status', listener);
+      return () => ipcRenderer.removeListener('updates:status', listener);
+    },
+    current: () => ipcRenderer.invoke('updates:current'),
+    check: () => ipcRenderer.invoke('updates:check'),
+    quitAndInstall: () => ipcRenderer.invoke('updates:quitAndInstall'),
+    simulate: (version) => ipcRenderer.invoke('updates:simulate', version),
+  },
   files: {
     stat: (root, target) => ipcRenderer.invoke('files:stat', root, target),
     read: (root, target) => ipcRenderer.invoke('files:read', root, target),

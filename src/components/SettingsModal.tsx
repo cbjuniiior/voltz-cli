@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { FolderPlus, Search, Trash2, X, Sun, Moon, Monitor as MonitorIcon, Check } from 'lucide-react';
+import { FolderPlus, Search, Trash2, X, Sun, Moon, Monitor as MonitorIcon, Check, RefreshCw } from 'lucide-react';
 import { useSettingsStore } from '@/stores/settings';
 import { useProjectsStore } from '@/stores/projects';
+import { useUpdateStore } from '@/stores/update';
 import type { ClaudeDetectResult, ShellKind, ThemeMode } from '@shared/types';
 import { TERMINAL_THEMES, TERMINAL_THEME_GROUPS } from '@/lib/terminalThemes';
 
@@ -265,6 +266,10 @@ export function SettingsModal({ open, onClose }: Props) {
               />
             </Field>
           </Section>
+
+          <Section label="Atualizações" sublabel="O app verifica sozinho ao abrir e a cada 6h. Aqui você pode forçar uma checagem.">
+            <UpdatesSettings />
+          </Section>
         </div>
 
         <div className="flex justify-end gap-2 border-t border-border-subtle bg-bg-base px-5 py-3">
@@ -277,6 +282,69 @@ export function SettingsModal({ open, onClose }: Props) {
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+function UpdatesSettings() {
+  const appVersion = useUpdateStore((s) => s.appVersion);
+  const status = useUpdateStore((s) => s.status);
+  const check = useUpdateStore((s) => s.check);
+  const install = useUpdateStore((s) => s.install);
+  const simulate = useUpdateStore((s) => s.simulate);
+  const [checking, setChecking] = useState(false);
+
+  const label =
+    status.state === 'checking' ? 'Verificando…'
+      : status.state === 'downloading' ? `Baixando atualização… ${status.percent ?? 0}%`
+      : status.state === 'ready' ? `Atualização ${status.version ? `v${status.version}` : ''} pronta`
+      : status.state === 'error' ? 'Não foi possível verificar agora'
+      : checking ? 'Verificando…'
+      : 'Você está na versão mais recente';
+
+  function onCheck() {
+    setChecking(true);
+    check();
+    setTimeout(() => setChecking(false), 2500);
+  }
+
+  const working = checking || status.state === 'checking' || status.state === 'downloading';
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-bg-base px-3 py-2.5">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[12px] font-medium text-text-primary">
+            Voltz CLI {appVersion ? `v${appVersion}` : ''}
+          </span>
+          <span className="text-[10.5px] text-text-tertiary">{label}</span>
+        </div>
+        {status.state === 'ready' ? (
+          <button
+            onClick={install}
+            className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[11.5px] font-semibold"
+            style={{ background: 'var(--accent)', color: 'var(--accent-fg, #fff)' }}
+          >
+            <RefreshCw size={12} /> Reiniciar para atualizar
+          </button>
+        ) : (
+          <button
+            onClick={onCheck}
+            disabled={working}
+            className="flex items-center gap-1.5 rounded-md border border-border-subtle bg-bg-base px-2.5 py-1.5 text-[11.5px] font-medium text-text-secondary transition-colors hover:border-accent hover:text-text-primary disabled:opacity-50"
+          >
+            <RefreshCw size={12} className={working ? 'animate-spin' : ''} /> Verificar
+          </button>
+        )}
+      </div>
+      {import.meta.env.DEV && (
+        <button
+          onClick={simulate}
+          className="text-[10px] text-text-muted underline-offset-2 hover:text-accent hover:underline"
+        >
+          Pré-visualizar banner (dev)
+        </button>
+      )}
     </div>
   );
 }
