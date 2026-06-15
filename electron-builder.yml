@@ -7,6 +7,8 @@ publish:
   provider: github
   owner: cbjuniiior
   repo: voltz-cli
+  # Publica direto (não rascunho) para o auto-update enxergar o release.
+  releaseType: release
 # Patch the .exe icon/metadata ourselves with rcedit (see scripts/after-pack.cjs).
 # Doing it via afterPack lets us keep signAndEditExecutable=false on Windows,
 # which avoids electron-builder trying to download the winCodeSign cache
