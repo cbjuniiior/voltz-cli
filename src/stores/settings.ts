@@ -17,6 +17,7 @@ const DEFAULT_SETTINGS: Settings = {
   whisperModel: 'whisper-large-v3-turbo',
   notifyClaudeIdle: true,
   autoOpenBrowserOnDev: true,
+  recentProjects: [],
 };
 
 interface SettingsStore {
@@ -30,8 +31,17 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   settings: DEFAULT_SETTINGS,
   loaded: false,
   async load() {
-    const stored = await window.api.store.get<Settings>('settings');
-    set({ settings: { ...DEFAULT_SETTINGS, ...(stored || {}) }, loaded: true });
+    let stored: Partial<Settings> | undefined;
+    try {
+      const raw = await window.api.store.get<unknown>('settings');
+      // Só mescla se for um objeto de verdade — array/string/null corromperiam o spread.
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        stored = raw as Partial<Settings>;
+      }
+    } catch {
+      stored = undefined;
+    }
+    set({ settings: { ...DEFAULT_SETTINGS, ...(stored ?? {}) }, loaded: true });
   },
   async update(patch) {
     const next = { ...get().settings, ...patch };

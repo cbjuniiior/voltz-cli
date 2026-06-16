@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import type { PaneLeaf } from '@shared/types';
+import type { PaneLeaf, RecentProject } from '@shared/types';
 import { useSettingsStore } from '@/stores/settings';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useProjectsStore } from '@/stores/projects';
@@ -14,11 +14,11 @@ import { useClaudeStatusStore } from '@/stores/claudeStatus';
 import { useAccountsStore } from '@/stores/claudeAccounts';
 import { notifyClaudeDone } from '@/lib/notify';
 import { getTerminalTheme } from '@/lib/terminalThemes';
-import { newId } from '@/lib/layoutTree';
+import { newId, collectLeaves } from '@/lib/layoutTree';
 import { PaneHeader } from './PaneHeader';
 import { BrowserPane } from './BrowserPane';
 import { getProjectColor } from '@/lib/projectColors';
-import { FolderOpen, X as XIcon, Star, ArrowLeftRight } from 'lucide-react';
+import { FolderOpen, FolderPlus, X as XIcon, Star, ArrowLeftRight } from 'lucide-react';
 
 // Faz fit() do xterm com segurança. Um terminal display:none / tamanho-zero
 // ainda não tem dimensões do renderer; fit() (e o syncScrollArea interno do
@@ -177,6 +177,12 @@ export function TerminalPane({ tabId, pane, canvasMode }: Props) {
   const updatePane = useWorkspaceStore((s) => s.updatePane);
   const setActivePane = useWorkspaceStore((s) => s.setActivePane);
   const isTabActive = useWorkspaceStore((s) => s.activeTabId === tabId);
+  // Broadcast ligado E a aba tem ≥2 terminais → mostra o sinal de alerta.
+  const broadcastActive = useWorkspaceStore((s) => {
+    const t = s.tabs.find((tt) => tt.id === tabId);
+    if (!t?.broadcast) return false;
+    return collectLeaves(t.root).filter((l) => l.viewMode !== 'browser').length >= 2;
+  });
   const openProjectInPane = useWorkspaceStore((s) => s.openProjectInPane);
   const draggingPaneId = useWorkspaceStore((s) => s.draggingPaneId);
   const setDraggingPane = useWorkspaceStore((s) => s.setDraggingPane);
@@ -281,7 +287,20 @@ export function TerminalPane({ tabId, pane, canvasMode }: Props) {
     fitRef.current = fit;
 
     term.onData((data) => {
-      if (ptyIdRef.current) window.api.pty.write(ptyIdRef.current, data);
+      const myPty = ptyIdRef.current;
+      if (!myPty) return;
+      window.api.pty.write(myPty, data);
+      // Broadcast: espelha a entrada para os outros terminais da MESMA aba.
+      // Lê estado fresco do store (este listener é registrado uma única vez).
+      // pty.write não dispara onData nos destinos, então não há eco/loop.
+      const ws = useWorkspaceStore.getState();
+      const tab = ws.tabs.find((t) => t.id === tabId);
+      if (!tab?.broadcast) return;
+      for (const leaf of collectLeaves(tab.root)) {
+        if (leaf.terminalId && leaf.terminalId !== myPty) {
+          window.api.pty.write(leaf.terminalId, data);
+        }
+      }
     });
 
     // Smart key handling: copy/paste with selection-aware Ctrl+C
@@ -316,11 +335,9 @@ export function TerminalPane({ tabId, pane, canvasMode }: Props) {
         }
         return true;
       }
-      // Ctrl+A → select all (so the user can then Ctrl+C the whole scrollback)
-      if (ctrl && !event.shiftKey && key === 'a') {
-        term.selectAll();
-        return false;
-      }
+      // Ctrl+A passa direto para o shell: no PSReadLine (PowerShell) seleciona
+      // a linha que você digitou; em outros programas faz o que eles definirem.
+      // Para copiar o terminal inteiro, use Ctrl+Shift+C (copia tudo visível).
       return true;
     });
 
@@ -713,7 +730,11 @@ export function TerminalPane({ tabId, pane, canvasMode }: Props) {
     >
       <div
         className="flex h-full w-full flex-col overflow-hidden rounded-xl border border-border-subtle bg-bg-surface shadow-md"
-        style={{ borderLeft: `3px solid ${accent}` }}
+        style={{
+          borderLeft: `3px solid ${accent}`,
+          // Anel âmbar inequívoco: tudo que você digita aqui vai para os outros.
+          ...(broadcastActive ? { boxShadow: '0 0 0 2px var(--bg-surface), 0 0 0 4px #f59e0b' } : null),
+        }}
       >
       {/* No modo browser o painel tem header próprio (abas) — esconde a do terminal. */}
       {viewMode === 'terminal' && (
@@ -766,6 +787,16 @@ export function TerminalPane({ tabId, pane, canvasMode }: Props) {
             projects={projects}
             openProjectInPane={openProjectInPane}
           />
+        )}
+        {broadcastActive && (
+          <div
+            className="pointer-events-none absolute right-2.5 top-2 z-30 flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide"
+            style={{ borderColor: '#f59e0b', color: '#f59e0b', background: 'color-mix(in srgb, #f59e0b 16%, var(--bg-surface))' }}
+            title="Entrada sincronizada: o que você digita aqui vai para todos os terminais desta aba."
+          >
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full" style={{ background: '#f59e0b' }} />
+            Broadcast
+          </div>
         )}
         {/* Full-width column: paints the terminal background and adds inner
             padding (the xterm itself is transparent, so this colour shows). */}
@@ -893,6 +924,9 @@ function EmptyState({ tabId, paneId, projects, openProjectInPane }: {
 }) {
   const [search, setSearch] = useState('');
   const customs = useProjectCustomStore((s) => s.customs);
+  const settings = useSettingsStore((s) => s.settings);
+  const update = useSettingsStore((s) => s.update);
+  const scan = useProjectsStore((s) => s.scan);
 
   const q = search.trim().toLowerCase();
   const matches = (p: { name: string; path: string }) => {
@@ -903,6 +937,48 @@ function EmptyState({ tabId, paneId, projects, openProjectInPane }: {
 
   const favorites = projects.filter((p) => selectCustom(customs, p.path).favorite && matches(p));
   const others = projects.filter((p) => !selectCustom(customs, p.path).favorite && matches(p)).slice(0, 12);
+  const recents = settings.recentProjects.filter(
+    (r) => !q || r.name.toLowerCase().includes(q) || r.path.toLowerCase().includes(q),
+  );
+
+  function baseName(p: string) {
+    return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+  }
+
+  // Insere/promove uma pasta no topo dos recentes (dedup por path, teto de 8).
+  function pushRecent(path: string, name: string) {
+    const rest = settings.recentProjects.filter((r) => r.path !== path);
+    void update({ recentProjects: [{ path, name }, ...rest].slice(0, 8) });
+  }
+
+  // Adiciona uma nova pasta raiz (mantém as existentes) e re-escaneia.
+  async function addRoot() {
+    const folder = await window.api.dialog.pickFolder();
+    if (!folder) return;
+    const next = settings.rootFolders.includes(folder)
+      ? settings.rootFolders
+      : [...settings.rootFolders, folder];
+    if (next !== settings.rootFolders) await update({ rootFolders: next });
+    await scan(next);
+  }
+
+  // Abre uma pasta avulsa direto no painel (não vira raiz) e guarda nos recentes.
+  async function openFolder() {
+    const folder = await window.api.dialog.pickFolder();
+    if (!folder) return;
+    const name = baseName(folder);
+    openProjectInPane(tabId, paneId, name, folder);
+    pushRecent(folder, name);
+  }
+
+  function openRecent(r: RecentProject) {
+    openProjectInPane(tabId, paneId, r.name, r.path);
+    pushRecent(r.path, r.name);
+  }
+
+  function removeRecent(path: string) {
+    void update({ recentProjects: settings.recentProjects.filter((r) => r.path !== path) });
+  }
 
   function ProjectRow({ p, fav }: { p: { id: string; name: string; path: string }; fav: boolean }) {
     const custom = selectCustom(customs, p.path);
@@ -922,6 +998,31 @@ function EmptyState({ tabId, paneId, projects, openProjectInPane }: {
         <span className="flex-1 truncate" style={{ color: custom.color ?? auto.text }}>{name}</span>
         {fav && <Star size={11} fill="currentColor" className="shrink-0 text-warning" />}
       </button>
+    );
+  }
+
+  function RecentRow({ r }: { r: RecentProject }) {
+    return (
+      <div className="group flex items-center gap-2.5 rounded-lg px-3 py-1.5 text-xs transition-colors hover:bg-bg-hover">
+        <button
+          onClick={() => openRecent(r)}
+          title={r.path}
+          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+        >
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-bg-hover text-text-muted">
+            <FolderOpen size={11} />
+          </span>
+          <span className="flex-1 truncate text-text-secondary">{r.name}</span>
+        </button>
+        <button
+          onClick={() => removeRecent(r.path)}
+          title="Remover dos recentes"
+          aria-label="Remover dos recentes"
+          className="shrink-0 rounded p-0.5 text-text-muted opacity-0 transition-opacity hover:text-danger group-hover:opacity-100"
+        >
+          <XIcon size={11} />
+        </button>
+      </div>
     );
   }
 
@@ -980,6 +1081,9 @@ function EmptyState({ tabId, paneId, projects, openProjectInPane }: {
     );
   }
 
+  const hasContent = projects.length > 0 || settings.recentProjects.length > 0;
+  const wide = favorites.length > 0;
+
   return (
     <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-4 bg-bg-base p-6">
       <div className="flex flex-col items-center gap-2 text-center">
@@ -990,8 +1094,8 @@ function EmptyState({ tabId, paneId, projects, openProjectInPane }: {
         <p className="text-xs text-text-tertiary">ou clique num da sidebar</p>
       </div>
 
-      {projects.length > 0 && (
-        <div className={`w-full ${favorites.length ? 'max-w-xl' : 'max-w-xs'}`}>
+      {hasContent && (
+        <div className={`w-full ${wide ? 'max-w-xl' : 'max-w-xs'}`}>
           <input
             autoFocus
             value={search}
@@ -999,7 +1103,17 @@ function EmptyState({ tabId, paneId, projects, openProjectInPane }: {
             placeholder="Buscar projeto…"
             className="mb-2.5 w-full rounded-lg border border-border-subtle bg-bg-base px-3 py-2 text-xs text-text-primary outline-none focus:border-accent"
           />
-          <div className="overflow-y-auto pr-1" style={{ maxHeight: 380 }}>
+          <div className="overflow-y-auto pr-1" style={{ maxHeight: 340 }}>
+            {recents.length > 0 && (
+              <div className="mb-4">
+                <div className="mb-1.5 px-0.5 text-[9px] font-bold uppercase tracking-wider text-text-muted">
+                  Recentes
+                </div>
+                <div className="flex flex-col gap-1">
+                  {recents.map((r) => <RecentRow key={r.path} r={r} />)}
+                </div>
+              </div>
+            )}
             {favorites.length > 0 && (
               <div className="mb-4">
                 <div className="mb-2 flex items-center gap-1.5 px-0.5 text-[10px] font-bold uppercase tracking-wider text-text-muted">
@@ -1012,7 +1126,7 @@ function EmptyState({ tabId, paneId, projects, openProjectInPane }: {
             )}
             {others.length > 0 && (
               <div className="flex flex-col gap-1">
-                {favorites.length > 0 && (
+                {(favorites.length > 0 || recents.length > 0) && (
                   <div className="mb-0.5 px-0.5 text-[9px] font-bold uppercase tracking-wider text-text-muted">
                     Todos os projetos
                   </div>
@@ -1020,12 +1134,29 @@ function EmptyState({ tabId, paneId, projects, openProjectInPane }: {
                 {others.map((p) => <ProjectRow key={p.id} p={p} fav={false} />)}
               </div>
             )}
-            {favorites.length === 0 && others.length === 0 && (
+            {favorites.length === 0 && others.length === 0 && recents.length === 0 && (
               <div className="px-2 py-6 text-center text-[11px] text-text-muted">Nenhum projeto encontrado</div>
             )}
           </div>
         </div>
       )}
+
+      <div className={`flex w-full flex-wrap items-center justify-center gap-2 ${wide ? 'max-w-xl' : 'max-w-xs'}`}>
+        <button
+          onClick={addRoot}
+          title="Cadastra uma pasta cujas subpastas viram projetos no seletor"
+          className="flex items-center gap-2 rounded-lg border border-border-subtle bg-bg-base px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:border-accent hover:text-text-primary"
+        >
+          <FolderPlus size={13} /> Adicionar pasta raiz
+        </button>
+        <button
+          onClick={openFolder}
+          title="Abre uma pasta avulsa neste painel, sem cadastrá-la como raiz"
+          className="flex items-center gap-2 rounded-lg border border-border-subtle bg-bg-base px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:border-accent hover:text-text-primary"
+        >
+          <FolderOpen size={13} /> Abrir pasta…
+        </button>
+      </div>
     </div>
   );
 }

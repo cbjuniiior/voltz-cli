@@ -16,6 +16,8 @@ interface WorkspaceStore {
   renameTab: (tabId: string, title: string) => void;
   /** Define nome e/ou cor customizados da aba (duplo-clique no título). */
   setTabCustom: (tabId: string, patch: { customTitle?: string; color?: string }) => void;
+  /** Liga/desliga a entrada sincronizada (broadcast) entre os terminais da aba. */
+  toggleBroadcast: (tabId: string) => void;
 
   splitPane: (tabId: string, paneId: string, orientation: 'horizontal' | 'vertical', position?: SplitPosition) => void;
   /** Split, seeding the new pane with the source pane's project + a view mode. */
@@ -102,14 +104,48 @@ function writeTreeHidden(v: boolean) {
   try { localStorage.setItem('voltz-tree-hidden', v ? '1' : '0'); } catch { /* ignore */ }
 }
 
+/** Versão do schema do workspace persistido. Aumente ao mudar o formato. */
+const WORKSPACE_VERSION = 1;
+
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 function schedulePersist(get: () => WorkspaceStore) {
   if (persistTimer) clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
     const { tabs, activeTabId } = get();
-    const payload: PersistedWorkspace = { tabs, activeTabId };
+    const payload: PersistedWorkspace = { version: WORKSPACE_VERSION, tabs, activeTabId };
     window.api.store.set('workspace', payload);
   }, 400);
+}
+
+/** Valida recursivamente um nó da árvore de painéis vindo do disco. */
+function isValidNode(node: unknown): node is PaneNode {
+  if (!node || typeof node !== 'object') return false;
+  const n = node as Record<string, unknown>;
+  if (n.kind === 'pane') return typeof n.id === 'string';
+  if (n.kind === 'split') {
+    return typeof n.id === 'string'
+      && Array.isArray(n.children)
+      && n.children.length > 0
+      && n.children.every(isValidNode);
+  }
+  return false;
+}
+
+/**
+ * Filtra abas carregadas do disco: descarta as malformadas (JSON corrompido,
+ * formato de versão antiga) e zera os ids de terminal. Nunca lança — um store
+ * corrompido não pode travar o boot na tela de carregamento.
+ */
+function sanitizeTabs(raw: unknown): Tab[] {
+  if (!Array.isArray(raw)) return [];
+  const out: Tab[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const tab = item as Partial<Tab>;
+    if (typeof tab.id !== 'string' || !isValidNode(tab.root)) continue;
+    out.push({ ...(tab as Tab), root: clearTerminalIds(tab.root as PaneNode) });
+  }
+  return out;
 }
 
 function updateTab(tabs: Tab[], tabId: string, fn: (t: Tab) => Tab): Tab[] {
@@ -123,13 +159,16 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   activePaneByTab: {},
 
   async load() {
-    const stored = await window.api.store.get<PersistedWorkspace>('workspace');
-    if (stored && stored.tabs && stored.tabs.length > 0) {
-      const cleaned: Tab[] = stored.tabs.map((tab) => ({
-        ...tab,
-        root: clearTerminalIds(tab.root),
-      }));
-      set({ tabs: cleaned, activeTabId: stored.activeTabId ?? cleaned[0].id, loaded: true });
+    let stored: PersistedWorkspace | undefined;
+    try {
+      stored = await window.api.store.get<PersistedWorkspace>('workspace');
+    } catch {
+      stored = undefined;
+    }
+    const cleaned = sanitizeTabs(stored?.tabs);
+    if (cleaned.length > 0) {
+      const stillExists = stored?.activeTabId && cleaned.some((t) => t.id === stored!.activeTabId);
+      set({ tabs: cleaned, activeTabId: stillExists ? stored!.activeTabId! : cleaned[0].id, loaded: true });
     } else {
       set({ tabs: [], activeTabId: null, loaded: true });
     }
@@ -179,6 +218,11 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
 
   setTabCustom(tabId, patch) {
     set((s) => ({ tabs: updateTab(s.tabs, tabId, (t) => ({ ...t, ...patch })) }));
+    schedulePersist(get);
+  },
+
+  toggleBroadcast(tabId) {
+    set((s) => ({ tabs: updateTab(s.tabs, tabId, (t) => ({ ...t, broadcast: !t.broadcast })) }));
     schedulePersist(get);
   },
 

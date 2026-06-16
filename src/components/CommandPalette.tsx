@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search, Folder, ArrowRight, Play, Square, Globe,
   Sun, Moon, Monitor as MonitorIcon, Plus, LayoutGrid, Settings as SettingsIcon, FileText,
-  ListChecks, SearchCode,
+  ListChecks, SearchCode, Radio,
 } from 'lucide-react';
 import { fuzzyMatch, highlightMatches, type FuzzyMatch } from '@/lib/fuzzy';
 import { useProjectsStore } from '@/stores/projects';
@@ -48,6 +48,8 @@ export function CommandPalette({ open, onClose, onOpenSettings, onOpenLayoutPick
   const projects = useProjectsStore((s) => s.projects);
   const customs = useProjectCustomStore((s) => s.customs);
   const tabs = useWorkspaceStore((s) => s.tabs);
+  const activeTabId = useWorkspaceStore((s) => s.activeTabId);
+  const toggleBroadcast = useWorkspaceStore((s) => s.toggleBroadcast);
   const setActiveTab = useWorkspaceStore((s) => s.setActiveTab);
   const openProjectInNewTab = useWorkspaceStore((s) => s.openProjectInNewTab);
   const newTab = useWorkspaceStore((s) => s.newTab);
@@ -197,6 +199,33 @@ export function CommandPalette({ open, onClose, onOpenSettings, onOpenLayoutPick
       searchText: 'layout split multi terminal',
       onSelect: () => { onClose(); onOpenLayoutPicker(); },
     });
+
+    // Broadcast — só faz sentido com 2+ terminais na aba ativa.
+    const activeTab = tabs.find((t) => t.id === activeTabId);
+    if (activeTab) {
+      const termCount = collectLeaves(activeTab.root).filter((l) => l.viewMode !== 'browser').length;
+      if (termCount >= 2) {
+        const on = !!activeTab.broadcast;
+        list.push({
+          id: 'action:broadcast',
+          group: 'actions',
+          groupLabel: 'Ações',
+          label: on ? 'Broadcast: desligar entrada sincronizada' : 'Broadcast: ligar entrada sincronizada',
+          hint: `${termCount} terminais nesta aba`,
+          icon: <Radio size={14} />,
+          color: on ? '#f59e0b' : undefined,
+          searchText: 'broadcast sincronizar entrada terminais todos synchronize panes espelhar digitar',
+          onSelect: () => {
+            toggleBroadcast(activeTab.id);
+            toast.info(
+              on ? 'Broadcast desligado' : 'Broadcast ligado',
+              on ? undefined : 'Sua entrada agora vai para todos os terminais desta aba.',
+            );
+            onClose();
+          },
+        });
+      }
+    }
     list.push({
       id: 'action:settings',
       group: 'actions',
@@ -242,7 +271,7 @@ export function CommandPalette({ open, onClose, onOpenSettings, onOpenLayoutPick
     });
 
     return list;
-  }, [projects, customs, tabs, devServers, openProjectInNewTab, newTab, updateSettings,
+  }, [projects, customs, tabs, activeTabId, toggleBroadcast, devServers, openProjectInNewTab, newTab, updateSettings,
       onClose, onOpenSettings, onOpenLayoutPicker, onQuickTask, onSearch, setActiveTab, startDev, stopDev, openInBrowser]);
 
   // Filter + score

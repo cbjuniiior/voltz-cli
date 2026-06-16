@@ -1,6 +1,6 @@
 {
   "name": "voltz-cli",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Voltz CLI — Hub de terminais Claude Code para Windows: splits, abas, identificacao por projeto.",
   "main": "dist-electron/electron/main.js",
   "author": "Cassio Bona",

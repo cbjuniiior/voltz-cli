@@ -207,21 +207,38 @@ function parseDiff(diff: string): GitHunk[] {
   return hunks;
 }
 
+const GIT_DIFF_TIMEOUT_MS = 10_000;
+
 function runGitDiff(root: string, relativePath: string): Promise<string> {
   return new Promise((resolve) => {
-    const child = spawn('git', ['diff', '--no-color', '--unified=0', 'HEAD', '--', relativePath], {
-      cwd: root,
-      windowsHide: true,
-    });
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn('git', ['diff', '--no-color', '--unified=0', 'HEAD', '--', relativePath], {
+        cwd: root,
+        windowsHide: true,
+      });
+    } catch {
+      resolve('');
+      return;
+    }
     let out = '';
     let err = '';
-    child.stdout.on('data', (b) => { out += b.toString('utf8'); });
-    child.stderr.on('data', (b) => { err += b.toString('utf8'); });
-    child.on('close', (code) => {
-      if (code !== 0 && err) resolve('');
-      else resolve(out);
-    });
-    child.on('error', () => resolve(''));
+    let settled = false;
+    const finish = (v: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(v);
+    };
+    // Evita que um diff travado (repo enorme, lock) prenda o handler.
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch { /* já morreu */ }
+      finish('');
+    }, GIT_DIFF_TIMEOUT_MS);
+    child.stdout?.on('data', (b) => { out += b.toString('utf8'); });
+    child.stderr?.on('data', (b) => { err += b.toString('utf8'); });
+    child.on('close', (code) => finish(code !== 0 && err ? '' : out));
+    child.on('error', () => finish(''));
   });
 }
 

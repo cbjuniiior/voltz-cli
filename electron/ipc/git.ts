@@ -3,7 +3,16 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 
-function runGit(args: string[], cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
+/** Operações locais rápidas (status, diff, branches…). */
+const GIT_TIMEOUT_MS = 20_000;
+/** Operações de rede (push/pull) toleram links lentos. */
+const GIT_NET_TIMEOUT_MS = 120_000;
+
+function runGit(
+  args: string[],
+  cwd: string,
+  timeoutMs: number = GIT_TIMEOUT_MS,
+): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     let child;
     try {
@@ -14,10 +23,23 @@ function runGit(args: string[], cwd: string): Promise<{ code: number; stdout: st
     }
     let out = '';
     let err = '';
+    let settled = false;
+    const finish = (r: { code: number; stdout: string; stderr: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(r);
+    };
+    // Sem isto um git pendurado (rede caída, lock travado) deixa o handler
+    // do main process aguardando para sempre. Mata o processo e devolve erro.
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch { /* já morreu */ }
+      finish({ code: -1, stdout: out, stderr: err.trim() || `git excedeu ${Math.round(timeoutMs / 1000)}s e foi cancelado.` });
+    }, timeoutMs);
     child.stdout.on('data', (b) => { out += b.toString('utf8'); });
     child.stderr.on('data', (b) => { err += b.toString('utf8'); });
-    child.on('close', (code) => resolve({ code: code ?? -1, stdout: out, stderr: err }));
-    child.on('error', () => resolve({ code: -1, stdout: '', stderr: 'git não encontrado' }));
+    child.on('close', (code) => finish({ code: code ?? -1, stdout: out, stderr: err }));
+    child.on('error', () => finish({ code: -1, stdout: '', stderr: 'git não encontrado' }));
   });
 }
 
@@ -123,13 +145,13 @@ export function registerGitIpc() {
   });
 
   ipcMain.handle('git:push', async (_evt, root: string) => {
-    const res = await runGit(['push'], root);
+    const res = await runGit(['push'], root, GIT_NET_TIMEOUT_MS);
     if (res.code !== 0) return { ok: false as const, error: (res.stderr || res.stdout).trim() || 'Falha no push.' };
     return { ok: true as const };
   });
 
   ipcMain.handle('git:pull', async (_evt, root: string) => {
-    const res = await runGit(['pull'], root);
+    const res = await runGit(['pull'], root, GIT_NET_TIMEOUT_MS);
     if (res.code !== 0) return { ok: false as const, error: (res.stderr || res.stdout).trim() || 'Falha no pull.' };
     return { ok: true as const };
   });

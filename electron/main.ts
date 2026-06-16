@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, session, screen } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, session, screen, Menu } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 
@@ -199,9 +199,15 @@ async function createWindow() {
   // Bulletproof keyboard shortcuts: intercept BEFORE renderer / xterm sees the event.
   mainWindow.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return;
-    const ctrl = input.control || input.meta;
-    if (!ctrl) return;
     const k = input.key.toLowerCase();
+    const ctrl = input.control || input.meta;
+    // DevTools — antes vinha do menu padrão (agora removido). F12 ou Ctrl+Shift+I.
+    if (k === 'f12' || (ctrl && input.shift && k === 'i')) {
+      event.preventDefault();
+      mainWindow?.webContents.toggleDevTools();
+      return;
+    }
+    if (!ctrl) return;
     let action: string | null = null;
     if (k === 'k' && !input.alt && !input.shift) {
       action = 'palette:toggle';
@@ -248,6 +254,15 @@ function registerDialogIpc() {
 }
 
 app.whenReady().then(async () => {
+  // Remove o menu padrão do Electron no Windows/Linux. Seus aceleradores
+  // (undo=Ctrl+Z, selectAll=Ctrl+A, reload=Ctrl+R…) sequestravam essas teclas
+  // ANTES do terminal, impedindo que chegassem ao shell. Sem o menu, Ctrl+Z
+  // vira Undo do PSReadLine e Ctrl+R vira busca reversa de histórico, como num
+  // terminal de verdade. O DevTools é reaberto via F12/Ctrl+Shift+I.
+  // No macOS o menu usa Cmd (não Ctrl), então não há conflito — e removê-lo
+  // tiraria convenções essenciais (Cmd+Q, Cmd+C/V); por isso mantemos lá.
+  if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
+
   // Allow microphone for speech recognition
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
     if (permission === 'media' || permission === 'mediaKeySystem') return callback(true);

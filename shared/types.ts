@@ -66,6 +66,13 @@ export interface DevServerState {
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
+export interface RecentProject {
+  /** Caminho absoluto da pasta aberta de forma avulsa. */
+  path: string;
+  /** Nome exibido (nome da pasta). */
+  name: string;
+}
+
 export interface Settings {
   rootFolders: string[];
   claudePath: string | null;
@@ -86,6 +93,8 @@ export interface Settings {
   notifyClaudeIdle: boolean;
   /** Abre o Browser interno automaticamente quando o dev server expõe a URL. */
   autoOpenBrowserOnDev: boolean;
+  /** Pastas abertas via "Abrir pasta…" — atalho de reabertura, não viram raiz escaneada. */
+  recentProjects: RecentProject[];
 }
 
 export interface PaneLeaf {
@@ -135,6 +144,12 @@ export interface Tab {
   canvasMode?: boolean;
   /** Estado do canvas (posições, notas, conexões, viewport). */
   canvas?: CanvasState;
+  /**
+   * Entrada sincronizada: o que você digita/cola em QUALQUER terminal desta aba
+   * é espelhado para todos os outros terminais dela (estilo tmux
+   * "synchronize-panes"). Pensado para tocar vários agentes Claude de uma vez.
+   */
+  broadcast?: boolean;
 }
 
 export interface CanvasRect { x: number; y: number; w: number; h: number; }
@@ -176,6 +191,8 @@ export interface CanvasState {
 }
 
 export interface PersistedWorkspace {
+  /** Versão do schema persistido — permite migrar ou descartar dados incompatíveis. */
+  version?: number;
   tabs: Tab[];
   activeTabId: string | null;
 }
