@@ -7,15 +7,32 @@ import type { ClaudeDetectResult } from '../../shared/types';
 
 const pExec = promisify(execFile);
 
+async function whereClaudeViaLoginShell(): Promise<string | null> {
+  const shell = process.env.SHELL || '/bin/zsh';
+  try {
+    // -lic = login + interativo: carrega .zprofile E .zshrc, onde o PATH do
+    // usuário (npm-global, nvm, bun, homebrew…) costuma ser definido.
+    const { stdout } = await pExec(shell, ['-lic', 'command -v claude'], { timeout: 6000 });
+    const out = stdout.trim().split(/\r?\n/).filter(Boolean).pop() ?? '';
+    return out && fs.existsSync(out) ? out : null;
+  } catch {
+    return null;
+  }
+}
+
 async function whereClaude(): Promise<string | null> {
   if (process.platform !== 'win32') {
     try {
       const { stdout } = await pExec('which', ['claude']);
       const out = stdout.trim().split(/\r?\n/)[0];
-      return out && fs.existsSync(out) ? out : null;
+      if (out && fs.existsSync(out)) return out;
     } catch {
-      return null;
+      /* tenta o shell de login abaixo */
     }
+    // Aberto pelo Finder/Dock, o app herda só o PATH mínimo do launchd — o
+    // `which` acima não enxerga ~/.npm-global/bin, ~/.local/bin etc. Pergunta ao
+    // shell de login+interativo do usuário (carrega .zprofile e .zshrc).
+    return whereClaudeViaLoginShell();
   }
   try {
     const { stdout } = await pExec('where.exe', ['claude']);
@@ -45,7 +62,11 @@ function knownPaths(): string[] {
     ];
   }
   return [
+    path.join(home, '.npm-global', 'bin', 'claude'),  // npm prefix custom (comum)
+    path.join(home, '.local', 'bin', 'claude'),        // instalador nativo do Claude Code
     path.join(home, '.bun', 'bin', 'claude'),
+    path.join(home, '.yarn', 'bin', 'claude'),
+    path.join(home, 'node_modules', '.bin', 'claude'),
     '/usr/local/bin/claude',
     '/opt/homebrew/bin/claude',
   ];

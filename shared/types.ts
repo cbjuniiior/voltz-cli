@@ -1,4 +1,4 @@
-export type ShellKind = 'pwsh' | 'cmd' | 'bash';
+export type ShellKind = 'pwsh' | 'cmd' | 'bash' | 'zsh';
 
 /** Estado do auto-update, enviado do main para a UI. */
 export interface UpdateStatus {

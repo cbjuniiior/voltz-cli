@@ -1,6 +1,10 @@
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const pExec = promisify(execFile);
 
 /** Diretório de config padrão do Claude Code (conta "principal"). */
 export function defaultClaudeDir(): string {
@@ -31,12 +35,47 @@ function tierToLabel(tier: string | null): string | null {
   return tier;
 }
 
-async function readCreds(dir: string): Promise<{ token: string | null; tier: string | null; expiresAt: number | null }> {
+/**
+ * No macOS o Claude Code guarda as credenciais no Keychain (serviço
+ * "Claude Code-credentials"), não em arquivo. O blob é o mesmo JSON do
+ * .credentials.json. Só vale para a conta principal (~/.claude); contas
+ * adicionais via CLAUDE_CONFIG_DIR não têm entrada própria no Keychain.
+ */
+async function readKeychainCreds(): Promise<string | null> {
+  if (process.platform !== 'darwin') return null;
   try {
-    const raw = JSON.parse(await fs.readFile(path.join(dir, '.credentials.json'), 'utf8')) as {
+    const { stdout } = await pExec(
+      'security',
+      ['find-generic-password', '-s', 'Claude Code-credentials', '-w'],
+      { timeout: 5000 },
+    );
+    return stdout.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Token de acesso de uma conta (arquivo, com fallback no Keychain no macOS). */
+export async function readAccessToken(dir: string): Promise<string | null> {
+  return (await readCreds(dir)).token;
+}
+
+async function readCreds(dir: string): Promise<{ token: string | null; tier: string | null; expiresAt: number | null }> {
+  let raw: string | null = null;
+  try {
+    raw = await fs.readFile(path.join(dir, '.credentials.json'), 'utf8');
+  } catch {
+    // Sem arquivo: no Mac, a conta principal tem as credenciais no Keychain.
+    if (path.resolve(dir) === path.resolve(defaultClaudeDir())) {
+      raw = await readKeychainCreds();
+    }
+  }
+  if (!raw) return { token: null, tier: null, expiresAt: null };
+  try {
+    const parsed = JSON.parse(raw) as {
       claudeAiOauth?: { accessToken?: string; rateLimitTier?: string; expiresAt?: number };
     };
-    const o = raw.claudeAiOauth;
+    const o = parsed.claudeAiOauth;
     return { token: o?.accessToken ?? null, tier: o?.rateLimitTier ?? null, expiresAt: o?.expiresAt ?? null };
   } catch {
     return { token: null, tier: null, expiresAt: null };

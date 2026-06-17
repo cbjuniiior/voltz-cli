@@ -1,6 +1,21 @@
 import { create } from 'zustand';
-import type { Settings } from '@shared/types';
+import type { Settings, ShellKind } from '@shared/types';
 import { DEFAULT_TERMINAL_THEME_ID } from '@/lib/terminalThemes';
+
+/** Shell padrão de acordo com o SO: zsh no macOS, bash no Linux, PowerShell no Windows. */
+function platformDefaultShell(): ShellKind {
+  const p = window.api.app.platform;
+  if (p === 'win32') return 'pwsh';
+  if (p === 'darwin') return 'zsh';
+  return 'bash';
+}
+
+/** Os shells do Windows não existem no macOS/Linux — migra para o shell do SO. */
+function coerceShellForPlatform(shell: ShellKind): ShellKind {
+  const p = window.api.app.platform;
+  if (p !== 'win32' && (shell === 'pwsh' || shell === 'cmd')) return platformDefaultShell();
+  return shell;
+}
 
 const DEFAULT_SETTINGS: Settings = {
   rootFolders: [],
@@ -41,7 +56,14 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
     } catch {
       stored = undefined;
     }
-    set({ settings: { ...DEFAULT_SETTINGS, ...(stored ?? {}) }, loaded: true });
+    const merged = { ...DEFAULT_SETTINGS, ...(stored ?? {}) };
+    const fixedShell = coerceShellForPlatform(merged.defaultShell);
+    if (fixedShell !== merged.defaultShell) {
+      merged.defaultShell = fixedShell;
+      // Persiste a migração para o selo do terminal e as Configurações baterem.
+      void window.api.store.set('settings', merged);
+    }
+    set({ settings: merged, loaded: true });
   },
   async update(patch) {
     const next = { ...get().settings, ...patch };

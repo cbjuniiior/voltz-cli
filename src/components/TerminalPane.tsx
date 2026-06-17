@@ -154,6 +154,10 @@ export function TerminalPane({ tabId, pane, canvasMode }: Props) {
   const accountDir = useAccountsStore((s) => s.dirFor(pane.claudeAccountId));
   const accountDirRef = useRef(accountDir);
   accountDirRef.current = accountDir;
+  // CLAUDE_CONFIG_DIR a exportar (vazio na conta principal → default nativo do claude).
+  const envConfigDir = useAccountsStore((s) => s.envConfigDirFor(pane.claudeAccountId));
+  const envConfigDirRef = useRef(envConfigDir);
+  envConfigDirRef.current = envConfigDir;
   const modelBufRef = useRef('');
   const modelBaseRef = useRef<string | null>(null);   // "Opus 4.8" (do transcript ou banner)
   const modelEffortRef = useRef<string | null>(null); // "high" (só do banner)
@@ -481,8 +485,8 @@ export function TerminalPane({ tabId, pane, canvasMode }: Props) {
       shell: settings.defaultShell,
       cols: term.cols,
       rows: term.rows,
-      // Faz o `claude` deste terminal usar a conta escolhida.
-      env: accountDirRef.current ? { CLAUDE_CONFIG_DIR: accountDirRef.current } : undefined,
+      // Faz o `claude` deste terminal usar a conta escolhida (principal = sem env).
+      env: envConfigDirRef.current ? { CLAUDE_CONFIG_DIR: envConfigDirRef.current } : undefined,
     }).then((res) => {
       if (!res.ok) {
         term.write(`\r\n\x1b[31mErro ao iniciar terminal: ${res.error}\x1b[0m\r\n`);
@@ -693,15 +697,25 @@ export function TerminalPane({ tabId, pane, canvasMode }: Props) {
 
   function setClaudeAccount(accountId: string) {
     updatePane(tabId, pane.id, { claudeAccountId: accountId });
-    const dir = useAccountsStore.getState().dirFor(accountId);
+    const envDir = useAccountsStore.getState().envConfigDirFor(accountId);
     const ptyId = ptyIdRef.current;
-    if (ptyId && dir) {
+    if (ptyId) {
       const shell = settings.defaultShell;
-      const cmd = shell === 'cmd'
-        ? `set "CLAUDE_CONFIG_DIR=${dir}"`
-        : shell === 'pwsh'
-          ? `$env:CLAUDE_CONFIG_DIR='${dir}'`
-          : `export CLAUDE_CONFIG_DIR="${dir}"`;
+      let cmd: string;
+      if (envDir) {
+        cmd = shell === 'cmd'
+          ? `set "CLAUDE_CONFIG_DIR=${envDir}"`
+          : shell === 'pwsh'
+            ? `$env:CLAUDE_CONFIG_DIR='${envDir}'`
+            : `export CLAUDE_CONFIG_DIR="${envDir}"`;
+      } else {
+        // Conta principal: remove a variável → claude volta ao default nativo.
+        cmd = shell === 'cmd'
+          ? `set "CLAUDE_CONFIG_DIR="`
+          : shell === 'pwsh'
+            ? `Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue`
+            : `unset CLAUDE_CONFIG_DIR`;
+      }
       window.api.pty.write(ptyId, `${cmd}\r`);
     }
     // Reavalia o modelo pela conta nova.
@@ -879,7 +893,7 @@ export function TerminalPane({ tabId, pane, canvasMode }: Props) {
               color: color?.text ?? 'var(--text-tertiary)',
             }}
           >
-            {settings.defaultShell === 'pwsh' ? 'PWSH' : settings.defaultShell === 'cmd' ? 'CMD' : 'BASH'}
+            {settings.defaultShell.toUpperCase()}
           </span>
           <span className="truncate" title={pane.projectPath}>{pane.projectPath}</span>
         </div>

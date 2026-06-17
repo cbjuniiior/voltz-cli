@@ -66,6 +66,13 @@ interface AccountsStore {
   refreshUsage: (id: string, force?: boolean) => Promise<void>;
   /** Dir de config de uma conta (cai pra principal se não achar). */
   dirFor: (accountId: string | undefined) => string;
+  /**
+   * CLAUDE_CONFIG_DIR a exportar no terminal: VAZIO para a conta principal.
+   * Setar ~/.claude explicitamente faria o claude procurar ~/.claude/.claude.json
+   * (vazio) em vez do config real em ~/.claude.json — por isso a principal usa o
+   * default nativo do claude (sem env). Secundárias usam o próprio dir.
+   */
+  envConfigDirFor: (accountId: string | undefined) => string;
   /** Conta resolvida (cai pra padrão). */
   accountFor: (accountId: string | undefined) => ClaudeAccount | null;
 }
@@ -191,6 +198,12 @@ export const useAccountsStore = create<AccountsStore>((set, get) => ({
   dirFor(accountId) {
     const acc = get().accountFor(accountId);
     return acc?.dir ?? '';
+  },
+
+  envConfigDirFor(accountId) {
+    const acc = get().accountFor(accountId);
+    if (!acc || acc.primary) return '';
+    return acc.dir;
   },
 
   accountFor(accountId) {

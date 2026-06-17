@@ -15,14 +15,35 @@ function shellExecutable(shell: ShellKind): { file: string; args: string[] } {
     if (shell === 'bash') return { file: 'bash.exe', args: ['-l'] };
     return { file: 'powershell.exe', args: ['-NoLogo'] };
   }
-  if (shell === 'cmd') return { file: 'sh', args: [] };
-  if (shell === 'pwsh') return { file: 'pwsh', args: ['-NoLogo'] };
-  return { file: process.env.SHELL || 'bash', args: [] };
+  // macOS/Linux: as opções de shell do Windows (pwsh/cmd) não existem aqui.
+  // Como `pwsh` é o padrão das configs, tentá-lo no Mac mata o terminal na hora
+  // ("[processo encerrado]"). Usamos sempre o shell de login do usuário com `-l`
+  // — isso carrega o PATH dele (.zprofile/.zshrc), igual ao Terminal.app, e é o
+  // que faz o `claude` ser encontrado quando o app é aberto pelo Finder/Dock.
+  const sysShell = process.env.SHELL || '/bin/zsh';
+  if (shell === 'bash') return { file: 'bash', args: ['-l'] };
+  if (shell === 'cmd') return { file: '/bin/sh', args: ['-l'] };
+  return { file: sysShell, args: ['-l'] };
 }
 
 export interface PtyCallbacks {
   onData: (id: string, data: string) => void;
   onExit: (id: string, code: number) => void;
+}
+
+/**
+ * Remove as variáveis `npm_*` que o npm injeta quando o app é iniciado por
+ * `npm run dev`/`npm start`. Sem isso o `npm_config_prefix` vaza para o shell
+ * do terminal e o nvm reclama ("nvm is not compatible with npm_config_prefix").
+ */
+function cleanEnv(extra?: Record<string, string>): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v === undefined) continue;
+    if (k.startsWith('npm_')) continue;
+    env[k] = v;
+  }
+  return { ...env, ...(extra || {}) };
 }
 
 export function createPty(opts: PtyCreateOptions, cb: PtyCallbacks): { ok: true } | { ok: false; error: string } {
@@ -34,7 +55,7 @@ export function createPty(opts: PtyCreateOptions, cb: PtyCallbacks): { ok: true 
       cols: Math.max(20, opts.cols | 0),
       rows: Math.max(5, opts.rows | 0),
       cwd: opts.cwd,
-      env: { ...process.env, ...(opts.env || {}) } as Record<string, string>,
+      env: cleanEnv(opts.env),
     });
 
     pty.onData((data) => cb.onData(opts.id, data));

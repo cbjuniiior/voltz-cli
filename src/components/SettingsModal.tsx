@@ -148,9 +148,18 @@ export function SettingsModal({ open, onClose }: Props) {
                 onChange={(e) => update({ defaultShell: e.target.value as ShellKind })}
                 className="w-full rounded-lg border border-border-subtle bg-bg-base px-3 py-2 text-xs text-text-primary outline-none transition-colors focus:border-accent"
               >
-                <option value="pwsh">PowerShell (Windows)</option>
-                <option value="cmd">cmd.exe</option>
-                <option value="bash">Bash (Git Bash / WSL)</option>
+                {window.api.app.platform === 'win32' ? (
+                  <>
+                    <option value="pwsh">PowerShell (Windows)</option>
+                    <option value="cmd">cmd.exe</option>
+                    <option value="bash">Bash (Git Bash / WSL)</option>
+                  </>
+                ) : (
+                  <>
+                    <option value="zsh">zsh (shell de login)</option>
+                    <option value="bash">bash</option>
+                  </>
+                )}
               </select>
             </Field>
             <Field label={`Tamanho da fonte (${settings.fontSize}px)`}>

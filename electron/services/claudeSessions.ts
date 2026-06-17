@@ -1,6 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { readAccessToken } from './claudeAccounts';
 
 export interface ClaudeSessionInfo {
   id: string;
@@ -166,14 +167,8 @@ const USAGE_WINDOW_ORDER = ['five_hour', 'seven_day', 'seven_day_opus', 'seven_d
  */
 export async function getClaudeUsage(configDir?: string): Promise<ClaudeUsage> {
   const dir = configDir || path.join(os.homedir(), '.claude');
-  let token: string | null = null;
-  try {
-    const credPath = path.join(dir, '.credentials.json');
-    const raw = JSON.parse(await fs.readFile(credPath, 'utf8')) as {
-      claudeAiOauth?: { accessToken?: string };
-    };
-    token = raw.claudeAiOauth?.accessToken ?? null;
-  } catch { /* ignore */ }
+  // Lê do arquivo .credentials.json e, no macOS, do Keychain (conta principal).
+  const token = await readAccessToken(dir);
   if (!token) return { ok: false, windows: [], error: 'sem-credenciais' };
 
   try {
