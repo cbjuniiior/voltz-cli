@@ -1,7 +1,7 @@
 import { forwardRef, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown, ChevronRight, FolderPlus, Folder, FolderOpen,
-  GitBranch, RefreshCw, Search,
+  GitBranch, RefreshCw, Search, Github,
   Star, TerminalSquare, Pencil, FileText, FileCode, FileJson,
 } from 'lucide-react';
 import { useProjectsStore } from '@/stores/projects';
@@ -10,6 +10,7 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import { useProjectCustomStore, selectCustom } from '@/stores/projectCustom';
 import { getProjectColor } from '@/lib/projectColors';
 import { ProjectEditPopover } from './ProjectEditPopover';
+import { CloneRepoModal } from './CloneRepoModal';
 import { DevServerControl } from './DevServerControl';
 import { useDevServersStore, selectDevServer } from '@/stores/devServers';
 import type { Project, DirEntry } from '@shared/types';
@@ -32,6 +33,7 @@ export function Sidebar({ onOpenPalette }: Props) {
   const customs = useProjectCustomStore((s) => s.customs);
 
   const [tab, setTab] = useState<SidebarTab>('all');
+  const [showClone, setShowClone] = useState(false);
   const [collapsedRoots, setCollapsedRoots] = useState<Set<string>>(new Set());
   const [editTarget, setEditTarget] = useState<{ project: Project; anchor: HTMLElement } | null>(null);
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set());
@@ -101,10 +103,14 @@ export function Sidebar({ onOpenPalette }: Props) {
         >
           <RefreshCw size={13} className={scanning ? 'animate-spin' : ''} />
         </ToolbarBtn>
+        <ToolbarBtn onClick={() => setShowClone(true)} title="Clonar repositório do GitHub">
+          <Github size={13} />
+        </ToolbarBtn>
         <ToolbarBtn onClick={addRoot} title="Adicionar pasta raiz">
           <FolderPlus size={13} />
         </ToolbarBtn>
       </div>
+      {showClone && <CloneRepoModal onClose={() => setShowClone(false)} />}
 
       {/* Tab pills — soft segmented control */}
       <div className="mx-2 mb-2 flex gap-0.5 rounded-lg bg-bg-base p-0.5">

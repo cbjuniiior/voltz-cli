@@ -3,6 +3,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import crypto from 'node:crypto';
 
 const pExec = promisify(execFile);
 
@@ -36,17 +37,31 @@ function tierToLabel(tier: string | null): string | null {
 }
 
 /**
- * No macOS o Claude Code guarda as credenciais no Keychain (serviço
- * "Claude Code-credentials"), não em arquivo. O blob é o mesmo JSON do
- * .credentials.json. Só vale para a conta principal (~/.claude); contas
- * adicionais via CLAUDE_CONFIG_DIR não têm entrada própria no Keychain.
+ * Nome do serviço no Keychain do macOS para um config dir. O Claude Code chaveia
+ * as credenciais POR config dir:
+ *  - dir padrão (~/.claude): serviço base "Claude Code-credentials".
+ *  - dirs custom (CLAUDE_CONFIG_DIR): "Claude Code-credentials-<hash>", onde
+ *    <hash> = primeiros 8 hex do sha256 do caminho absoluto do dir.
+ * (Verificado por engenharia reversa: sha256(dir).slice(0,8) bate com o sufixo.)
  */
-async function readKeychainCreds(): Promise<string | null> {
+function keychainServiceFor(dir: string): string {
+  const base = 'Claude Code-credentials';
+  if (path.resolve(dir) === path.resolve(defaultClaudeDir())) return base;
+  const hash = crypto.createHash('sha256').update(path.resolve(dir)).digest('hex').slice(0, 8);
+  return `${base}-${hash}`;
+}
+
+/**
+ * No macOS o Claude Code guarda as credenciais no Keychain (não em arquivo). O
+ * blob é o mesmo JSON do .credentials.json. Cada conta (config dir) tem a sua
+ * entrada — ver keychainServiceFor.
+ */
+async function readKeychainCreds(dir: string): Promise<string | null> {
   if (process.platform !== 'darwin') return null;
   try {
     const { stdout } = await pExec(
       'security',
-      ['find-generic-password', '-s', 'Claude Code-credentials', '-w'],
+      ['find-generic-password', '-s', keychainServiceFor(dir), '-w'],
       { timeout: 5000 },
     );
     return stdout.trim() || null;
@@ -65,10 +80,9 @@ async function readCreds(dir: string): Promise<{ token: string | null; tier: str
   try {
     raw = await fs.readFile(path.join(dir, '.credentials.json'), 'utf8');
   } catch {
-    // Sem arquivo: no Mac, a conta principal tem as credenciais no Keychain.
-    if (path.resolve(dir) === path.resolve(defaultClaudeDir())) {
-      raw = await readKeychainCreds();
-    }
+    // Sem arquivo (Linux/Windows): no macOS as credenciais ficam no Keychain,
+    // com uma entrada por config dir (principal e secundárias).
+    raw = await readKeychainCreds(dir);
   }
   if (!raw) return { token: null, tier: null, expiresAt: null };
   try {

@@ -3,6 +3,9 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { autoUpdater } from 'electron-updater';
 import type { UpdateStatus } from '../../shared/types';
+import { macCheckForUpdates, macInstallUpdate } from './macUpdater';
+
+const isMac = process.platform === 'darwin';
 
 function log(msg: string) {
   try {
@@ -24,7 +27,9 @@ function broadcast(status: UpdateStatus) {
  * (banner in-app) e mostra também a notificação nativa. A instalação acontece
  * ao reiniciar (botão "Reiniciar para atualizar" ou ao fechar o app).
  *
- * No macOS sem assinatura a verificação falha ('error') e o app não se atualiza.
+ * No macOS (app não assinado) o Squirrel.Mac não pode instalar — usamos um
+ * updater próprio (ver macUpdater.ts): checa o GitHub, baixa o .dmg e troca o
+ * app sem assinatura, com fallback para abrir o instalador.
  */
 export function initAutoUpdate() {
   // Handlers SEMPRE disponíveis (mesmo em dev) pra UI não quebrar ao chamá-los.
@@ -32,6 +37,7 @@ export function initAutoUpdate() {
 
   ipcMain.handle('updates:check', () => {
     if (!app.isPackaged) { broadcast({ state: 'idle' }); return; }
+    if (isMac) { void macCheckForUpdates(); return; }
     void autoUpdater.checkForUpdates().catch((e) => {
       log(`check failed ${e?.message ?? e}`);
       broadcast({ state: 'error', message: String(e?.message ?? e) });
@@ -40,6 +46,7 @@ export function initAutoUpdate() {
 
   ipcMain.handle('updates:quitAndInstall', () => {
     if (!app.isPackaged) { log('quitAndInstall ignorado (dev)'); return; }
+    if (isMac) { void macInstallUpdate(); return; }
     // setImmediate evita corrida com o IPC ainda respondendo.
     setImmediate(() => autoUpdater.quitAndInstall());
   });
@@ -53,6 +60,14 @@ export function initAutoUpdate() {
   });
 
   if (!app.isPackaged) return; // updater real só no app empacotado
+
+  // macOS: updater próprio (não há Squirrel.Mac sem assinatura).
+  if (isMac) {
+    const checkMac = () => { void macCheckForUpdates(); };
+    setTimeout(checkMac, 8_000); // deixa o app abrir antes de checar
+    setInterval(checkMac, 6 * 60 * 60 * 1000);
+    return;
+  }
 
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;

@@ -9,6 +9,20 @@ export interface UpdateStatus {
   message?: string;
 }
 
+/** Repositório do GitHub retornado pela listagem (para clonar). */
+export interface GithubRepo {
+  fullName: string;
+  name: string;
+  owner: string;
+  description: string | null;
+  private: boolean;
+  defaultBranch: string;
+  cloneUrl: string;
+  sshUrl: string;
+  /** ISO de pushed_at/updated_at, para ordenar. */
+  updatedAt: string | null;
+}
+
 /** Como uma skill global é baixada do GitHub e materializada em <configDir>/skills/. */
 export type GlobalInstallSpec =
   | { mode: 'folder'; id: string; owner: string; repo: string; branch: string; path: string; mdOnly?: boolean }
@@ -344,6 +358,17 @@ export interface IpcApi {
       | { ok: true; hunks: Array<{ startLine: number; added: number; deleted: number }> }
       | { ok: false; error: string }
     >;
+  };
+  github: {
+    /** Conta GitHub conectada no computador (via git credential). */
+    status: () => Promise<{ authenticated: boolean; login?: string }>;
+    /** Repos do usuário (próprios, colaborador e de orgs). */
+    listRepos: () => Promise<{ ok: true; repos: GithubRepo[] } | { ok: false; error: string }>;
+    /** Clona um repo dentro de parentDir/name. */
+    clone: (cloneUrl: string, parentDir: string, name: string) =>
+      Promise<{ ok: true; path: string } | { ok: false; error: string }>;
+    /** Progresso do clone em andamento. Retorna unsubscribe. */
+    onCloneProgress: (cb: (p: { phase: string; percent: number }) => void) => () => void;
   };
   git: {
     info: (root: string) => Promise<{ isRepo: boolean; branch: string | null; changes: number }>;

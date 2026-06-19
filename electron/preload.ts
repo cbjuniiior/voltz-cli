@@ -48,6 +48,16 @@ const api: IpcApi = {
   dialog: {
     pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
   },
+  github: {
+    status: () => ipcRenderer.invoke('github:status'),
+    listRepos: () => ipcRenderer.invoke('github:listRepos'),
+    clone: (cloneUrl, parentDir, name) => ipcRenderer.invoke('github:clone', cloneUrl, parentDir, name),
+    onCloneProgress: (cb) => {
+      const listener = (_: unknown, p: { phase: string; percent: number }) => cb(p);
+      ipcRenderer.on('github:cloneProgress', listener);
+      return () => ipcRenderer.removeListener('github:cloneProgress', listener);
+    },
+  },
   store: {
     get: (key) => ipcRenderer.invoke('store:get', key),
     set: (key, value) => ipcRenderer.invoke('store:set', key, value),

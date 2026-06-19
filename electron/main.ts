@@ -21,6 +21,7 @@ import { registerDevServerIpc } from './ipc/devServer';
 import { registerSkillsIpc } from './ipc/skills';
 import { registerFilesIpc } from './ipc/files';
 import { registerGitIpc } from './ipc/git';
+import { registerGithubIpc } from './ipc/github';
 import { registerSystemIpc } from './ipc/system';
 import { killAllDevServers } from './services/devServerManager';
 import { initAutoUpdate } from './services/autoUpdate';
@@ -279,6 +280,7 @@ app.whenReady().then(async () => {
   registerSkillsIpc();
   registerFilesIpc();
   registerGitIpc();
+  registerGithubIpc(() => mainWindow);
   registerSystemIpc();
   registerDialogIpc();
   // Registra os handlers de update ANTES de abrir a janela — senão o renderer

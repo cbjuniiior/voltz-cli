@@ -162,12 +162,13 @@ const USAGE_WINDOW_ORDER = ['five_hour', 'seven_day', 'seven_day_opus', 'seven_d
 /**
  * Uso real do plano (limites do Claude Max), buscado do mesmo endpoint OAuth que
  * o /status do Claude Code consome — janelas de 5h, 7 dias e 7 dias por modelo,
- * cada uma com % de utilização e horário de reset. Usa o token de
- * ~/.claude/.credentials.json.
+ * cada uma com % de utilização e horário de reset. Usa o token da conta
+ * (arquivo .credentials.json ou Keychain no macOS).
  */
 export async function getClaudeUsage(configDir?: string): Promise<ClaudeUsage> {
   const dir = configDir || path.join(os.homedir(), '.claude');
-  // Lê do arquivo .credentials.json e, no macOS, do Keychain (conta principal).
+  // Token via readAccessToken: arquivo .credentials.json ou, no macOS, Keychain
+  // (entrada por config dir — principal e secundárias).
   const token = await readAccessToken(dir);
   if (!token) return { ok: false, windows: [], error: 'sem-credenciais' };
 
