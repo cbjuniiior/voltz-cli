@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft, ArrowRight, RotateCw, X as XIcon,
   ExternalLink, Globe, Play, Loader2, Square,
-  Zap, Bug, Eraser, Plus, Lock, Search,
+  Zap, Bug, Eraser, Plus, Lock, Search, Smartphone,
 } from 'lucide-react';
 import { useDevServersStore, selectDevServer } from '@/stores/devServers';
 import { useSettingsStore } from '@/stores/settings';
@@ -23,7 +23,15 @@ interface WebviewEl extends HTMLElement {
   openDevTools(): void;
   closeDevTools(): void;
   isDevToolsOpened(): boolean;
+  setUserAgent(userAgent: string): void;
+  getUserAgent(): string;
 }
+
+/** UA de iPhone — faz sites que olham o user-agent servirem a versão mobile. */
+const MOBILE_UA =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
+/** Largura de viewport simulada no modo mobile (iPhone ~390px). */
+const MOBILE_WIDTH = 390;
 
 interface BrowserTab {
   id: string;
@@ -85,6 +93,8 @@ export function BrowserPane({
   // disso lançam síncrono e derrubam o React (tela preta).
   const readyRef = useRef(false);
   const addressRef = useRef<HTMLInputElement | null>(null);
+  // User-agent original do webview (para restaurar ao sair do modo mobile).
+  const defaultUaRef = useRef<string>('');
 
   const [tabs, setTabs] = useState<BrowserTab[]>(() => [
     { id: newId('tab'), url: initialUrl ?? '', title: '', favicon: null },
@@ -97,6 +107,11 @@ export function BrowserPane({
   const [canBack, setCanBack] = useState(false);
   const [canFwd, setCanFwd] = useState(false);
   const [crashed, setCrashed] = useState(false);
+  // Modo mobile (viewport estreito + UA de iPhone). Ref espelha para o listener
+  // de dom-ready (registrado uma vez) reaplicar o UA em navegações seguintes.
+  const [mobile, setMobile] = useState(false);
+  const mobileRef = useRef(mobile);
+  mobileRef.current = mobile;
 
   const hasUrl = !!active.url;
   const accent = accentColor || 'var(--accent)';
@@ -136,7 +151,14 @@ export function BrowserPane({
     if (!wv) return;
     setCrashed(false);
     readyRef.current = false;
-    const onReady = () => { readyRef.current = true; };
+    const onReady = () => {
+      readyRef.current = true;
+      try {
+        if (!defaultUaRef.current) defaultUaRef.current = wv.getUserAgent();
+        // Reaplica o UA mobile em webviews recém-montados (ex.: troca de aba).
+        if (mobileRef.current) wv.setUserAgent(MOBILE_UA);
+      } catch { /* ignore */ }
+    };
     const onStart = () => setLoading(true);
     const syncNav = () => {
       try {
@@ -265,6 +287,20 @@ export function BrowserPane({
     webviewRef.current?.reloadIgnoringCache();
   }
 
+  // Alterna o modo mobile: estreita o viewport (CSS) + troca o UA e recarrega
+  // (para sites que servem layout por user-agent, além do responsivo por largura).
+  function toggleMobile() {
+    const next = !mobile;
+    setMobile(next);
+    const wv = webviewRef.current;
+    if (!wv || !readyRef.current) return;
+    try {
+      if (!defaultUaRef.current) defaultUaRef.current = wv.getUserAgent();
+      wv.setUserAgent(next ? MOBILE_UA : defaultUaRef.current);
+      wv.reload();
+    } catch { /* ignore */ }
+  }
+
   const isSecure = /^https:\/\//i.test(active.url);
   const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)/i.test(active.url);
 
@@ -376,6 +412,13 @@ export function BrowserPane({
           <NavBtn onClick={() => void clearCache()} title="Limpar cache e recarregar">
             <Eraser size={14} />
           </NavBtn>
+          <NavBtn
+            onClick={toggleMobile}
+            active={mobile}
+            title={mobile ? `Sair do modo mobile` : `Simular versão mobile (${MOBILE_WIDTH}px + UA de iPhone)`}
+          >
+            <Smartphone size={14} />
+          </NavBtn>
           <NavBtn onClick={toggleDevTools} title="Abrir/fechar DevTools (console)">
             <Bug size={14} />
           </NavBtn>
@@ -418,15 +461,25 @@ export function BrowserPane({
             onOpen={(u) => navigate(u)}
           />
         ) : visible ? (
-          <webview
-            key={activeId}
-            ref={webviewRef as unknown as React.Ref<HTMLElement>}
-            src={active.url}
-            {...({ allowpopups: 'true' } as Record<string, string>)}
-            partition="persist:voltz-browser"
-            className="h-full w-full"
-            style={{ display: 'flex', width: '100%', height: '100%' }}
-          />
+          <div
+            className="flex h-full w-full justify-center"
+            style={mobile ? { background: 'var(--bg-active)' } : undefined}
+          >
+            <webview
+              key={activeId}
+              ref={webviewRef as unknown as React.Ref<HTMLElement>}
+              src={active.url}
+              {...({ allowpopups: 'true' } as Record<string, string>)}
+              partition="persist:voltz-browser"
+              style={{
+                display: 'flex',
+                height: '100%',
+                width: mobile ? MOBILE_WIDTH : '100%',
+                maxWidth: '100%',
+                ...(mobile ? { boxShadow: '0 0 0 1px var(--border-default), 0 10px 40px rgba(0,0,0,0.45)' } : {}),
+              }}
+            />
+          </div>
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-2 bg-bg-base p-6 text-center">
             <Globe size={20} className="text-text-disabled" />
@@ -592,19 +645,21 @@ function BrowserEmptyState({
 }
 
 function NavBtn({
-  children, onClick, disabled, title,
+  children, onClick, disabled, title, active,
 }: {
   children: React.ReactNode;
   onClick: () => void;
   disabled?: boolean;
   title: string;
+  active?: boolean;
 }) {
   return (
     <button
       onClick={onClick}
       disabled={disabled}
       title={title}
-      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
+      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent ${active ? '' : 'text-text-tertiary hover:text-text-primary'}`}
+      style={active ? { color: 'var(--accent)', background: 'color-mix(in srgb, var(--accent) 16%, transparent)' } : undefined}
     >
       {children}
     </button>
