@@ -18,7 +18,7 @@ import { newId, collectLeaves } from '@/lib/layoutTree';
 import { PaneHeader } from './PaneHeader';
 import { BrowserPane } from './BrowserPane';
 import { getProjectColor } from '@/lib/projectColors';
-import { FolderOpen, FolderPlus, X as XIcon, Star, ArrowLeftRight } from 'lucide-react';
+import { FolderOpen, FolderPlus, X as XIcon, Star, ArrowLeftRight, Paperclip } from 'lucide-react';
 
 // Faz fit() do xterm com segurança. Um terminal display:none / tamanho-zero
 // ainda não tem dimensões do renderer; fit() (e o syncScrollArea interno do
@@ -96,6 +96,11 @@ function chatColumnColors(bg: string): { column: string; margin: string } {
     column: bg,
     margin: dark ? shiftHex(bg, -0.35) : shiftHex(bg, -0.05),
   };
+}
+
+/** Envolve em aspas duplas caminhos com espaço, p/ o shell e o Claude lerem como um token só. */
+function quoteForDrop(p: string): string {
+  return /\s/.test(p) && !/^".*"$/.test(p) ? `"${p}"` : p;
 }
 
 interface Props {
@@ -192,6 +197,7 @@ export function TerminalPane({ tabId, pane, canvasMode }: Props) {
   const setDraggingPane = useWorkspaceStore((s) => s.setDraggingPane);
   const swapPanes = useWorkspaceStore((s) => s.swapPanes);
   const [dropOver, setDropOver] = useState(false);
+  const [fileDragOver, setFileDragOver] = useState(false);
   const projects = useProjectsStore((s) => s.projects);
   const custom = useProjectCustomStore((s) =>
     pane.projectPath ? selectCustom(s.customs, pane.projectPath) : null
@@ -553,6 +559,29 @@ export function TerminalPane({ tabId, pane, canvasMode }: Props) {
     } catch { /* ignore */ }
   }
 
+  // Arquivo(s)/pasta(s) arrastados do Explorer → insere o caminho absoluto no
+  // terminal (com aspas se tiver espaço). O Claude Code então lê/interpreta o
+  // que foi solto. Funciona com arquivos e diretórios.
+  function handleFileDrop(files: FileList) {
+    if (!ptyIdRef.current) {
+      toast.info('Abra um projeto neste terminal antes de soltar arquivos.');
+      return;
+    }
+    // Electron expõe o caminho absoluto do item nativo em File.path.
+    // (No Electron 32+ isto migraria para webUtils.getPathForFile.)
+    const paths = Array.from(files)
+      .map((f) => (f as File & { path?: string }).path)
+      .filter((p): p is string => !!p);
+    if (!paths.length) return;
+    const text = paths.map(quoteForDrop).join(' ') + ' ';
+    window.api.pty.write(ptyIdRef.current, text);
+    termRef.current?.focus();
+    toast.success(
+      paths.length > 1 ? `${paths.length} caminhos inseridos` : 'Caminho inserido',
+      paths.length > 1 ? undefined : paths[0],
+    );
+  }
+
   async function toggleSpeech() {
     const term = termRef.current;
     // Stop recording — flush to Whisper
@@ -793,6 +822,20 @@ export function TerminalPane({ tabId, pane, canvasMode }: Props) {
       <div
         className="relative flex-1 overflow-hidden"
         style={{ background: chatColors.margin, display: viewMode === 'terminal' ? 'block' : 'none' }}
+        onDragOver={(e) => {
+          // Só reage a arquivos do SO — não interfere no drag de reordenar painel.
+          if (!e.dataTransfer.types.includes('Files')) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+          if (!fileDragOver) setFileDragOver(true);
+        }}
+        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setFileDragOver(false); }}
+        onDrop={(e) => {
+          if (!e.dataTransfer.files?.length) return;
+          e.preventDefault();
+          setFileDragOver(false);
+          handleFileDrop(e.dataTransfer.files);
+        }}
       >
         {!pane.projectPath && (
           <EmptyState
@@ -810,6 +853,13 @@ export function TerminalPane({ tabId, pane, canvasMode }: Props) {
           >
             <span className="h-1.5 w-1.5 animate-pulse rounded-full" style={{ background: '#f59e0b' }} />
             Broadcast
+          </div>
+        )}
+        {fileDragOver && (
+          <div className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-xl border-2 border-dashed border-accent-strong bg-accent-soft/40 backdrop-blur-sm">
+            <span className="flex items-center gap-2 rounded-lg bg-bg-overlay px-3.5 py-2 text-[13px] font-semibold text-accent shadow-lg">
+              <Paperclip size={15} /> Soltar para inserir o caminho no terminal
+            </span>
           </div>
         )}
         {/* Full-width column: paints the terminal background and adds inner

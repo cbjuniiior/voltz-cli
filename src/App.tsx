@@ -366,6 +366,22 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey, true);
   }, [tabs, activeTabId, closePane]);
 
+  // Soltar um arquivo FORA de uma zona de drop faria o Chromium/Electron navegar
+  // a janela para file:// (e quebrar o app). Cancelamos o comportamento padrão
+  // para drops de arquivo; as zonas que aceitam (ex.: terminal) tratam no próprio
+  // handler React (preventDefault é idempotente, então não há conflito).
+  useEffect(() => {
+    const prevent = (e: DragEvent) => {
+      if (e.dataTransfer?.types?.includes('Files')) e.preventDefault();
+    };
+    window.addEventListener('dragover', prevent);
+    window.addEventListener('drop', prevent);
+    return () => {
+      window.removeEventListener('dragover', prevent);
+      window.removeEventListener('drop', prevent);
+    };
+  }, []);
+
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
 
   // Projeto ativo (para o Inspector à direita).

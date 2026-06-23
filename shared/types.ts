@@ -250,8 +250,8 @@ export interface IpcApi {
   };
   claude: {
     detect: () => Promise<ClaudeDetectResult>;
-    sessions: (projectPath: string) => Promise<Array<{ id: string; preview: string; mtimeMs: number }>>;
-    allSessions: (limit?: number) => Promise<Array<{ id: string; preview: string; mtimeMs: number; cwd: string | null; projectName: string }>>;
+    sessions: (projectPath: string, configDir?: string) => Promise<Array<{ id: string; preview: string; mtimeMs: number }>>;
+    allSessions: (limit?: number, configDirs?: string[]) => Promise<Array<{ id: string; preview: string; mtimeMs: number; cwd: string | null; projectName: string }>>;
     usage: (configDir?: string) => Promise<{
       ok: boolean;
       windows: Array<{ key: string; label: string; utilization: number; resetsAt: string | null }>;

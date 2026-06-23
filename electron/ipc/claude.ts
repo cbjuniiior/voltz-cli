@@ -8,8 +8,8 @@ export function registerClaudeIpc() {
   ipcMain.handle('claude:commitMessage', async (_evt, opts: { diff: string; cwd: string; configDir?: string }) =>
     generateCommitMessage(opts.diff, opts.cwd, opts.configDir));
   ipcMain.handle('claude:detect', async () => detectClaude());
-  ipcMain.handle('claude:sessions', async (_evt, projectPath: string) => listClaudeSessions(projectPath));
-  ipcMain.handle('claude:allSessions', async (_evt, limit?: number) => listAllClaudeSessions(limit));
+  ipcMain.handle('claude:sessions', async (_evt, projectPath: string, configDir?: string) => listClaudeSessions(projectPath, configDir));
+  ipcMain.handle('claude:allSessions', async (_evt, limit?: number, configDirs?: string[]) => listAllClaudeSessions(limit, configDirs));
   ipcMain.handle('claude:usage', async (_evt, configDir?: string) => getClaudeUsage(configDir));
   ipcMain.handle('claude:currentModel', async (_evt, projectPath: string, configDir?: string) => getCurrentModel(projectPath, configDir));
 

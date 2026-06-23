@@ -13,7 +13,7 @@ export function defaultClaudeDir(): string {
 }
 
 /** Base onde guardamos os dirs das contas adicionais. */
-function accountsBaseDir(): string {
+export function accountsBaseDir(): string {
   return path.join(os.homedir(), '.voltz', 'claude-accounts');
 }
 

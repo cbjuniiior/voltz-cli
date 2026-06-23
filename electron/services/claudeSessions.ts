@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { readAccessToken } from './claudeAccounts';
+import { readAccessToken, defaultClaudeDir, accountsBaseDir } from './claudeAccounts';
 
 export interface ClaudeSessionInfo {
   id: string;
@@ -61,6 +61,20 @@ async function readHead(file: string): Promise<{ cwd: string | null; preview: st
 }
 
 const norm = (p: string) => p.replace(/[\\/]+$/, '').toLowerCase();
+
+/**
+ * Todos os config dirs do Claude conhecidos: o padrão (~/.claude) + o dir de
+ * cada conta Voltz (~/.voltz/claude-accounts/*). As sessões de um terminal são
+ * gravadas no CLAUDE_CONFIG_DIR da conta dele, então a busca precisa cobrir todos.
+ */
+async function allConfigDirs(): Promise<string[]> {
+  const dirs = [defaultClaudeDir()];
+  try {
+    const base = accountsBaseDir();
+    for (const name of await fs.readdir(base)) dirs.push(path.join(base, name));
+  } catch { /* sem contas adicionais */ }
+  return dirs;
+}
 
 /** Acha a pasta de sessões do projeto em ~/.claude/projects. */
 async function findProjectDir(base: string, dirs: string[], projectPath: string): Promise<string | null> {
@@ -202,49 +216,49 @@ export async function getClaudeUsage(configDir?: string): Promise<ClaudeUsage> {
   }
 }
 
-export async function listClaudeSessions(projectPath: string): Promise<ClaudeSessionInfo[]> {
-  const base = path.join(os.homedir(), '.claude', 'projects');
+/** Sessões de um projeto dentro de UM config dir (resolve a pasta codificada). */
+async function sessionsInDir(configDir: string, projectPath: string): Promise<Array<{ id: string; file: string; mtimeMs: number }>> {
+  const base = path.join(configDir, 'projects');
   let dirs: string[];
   try { dirs = await fs.readdir(base); } catch { return []; }
-
-  // 1) Tenta casar pelo nome codificado (com e sem a letra do drive minúscula).
-  const raw = encode(projectPath);
-  const lowerDrive = raw.charAt(0).toLowerCase() + raw.slice(1);
-  const candidates = new Set([raw, lowerDrive]);
-  let matchDir = dirs.find((d) => candidates.has(d)) ?? null;
-
-  // 2) Fallback: confirma lendo o cwd gravado dentro das sessões.
-  if (!matchDir) {
-    const target = norm(projectPath);
-    for (const d of dirs) {
-      const full = path.join(base, d);
-      let files: string[];
-      try { files = (await fs.readdir(full)).filter((f) => f.endsWith('.jsonl')); } catch { continue; }
-      if (files.length === 0) continue;
-      const head = await readHead(path.join(full, files[0]));
-      if (head.cwd && norm(head.cwd) === target) { matchDir = d; break; }
-    }
-  }
+  const matchDir = await findProjectDir(base, dirs, projectPath);
   if (!matchDir) return [];
-
   const dirFull = path.join(base, matchDir);
   let files: string[];
   try { files = (await fs.readdir(dirFull)).filter((f) => f.endsWith('.jsonl')); } catch { return []; }
-
-  const stats: ClaudeSessionInfo[] = [];
+  const out: Array<{ id: string; file: string; mtimeMs: number }> = [];
   for (const f of files) {
     try {
       const st = await fs.stat(path.join(dirFull, f));
-      stats.push({ id: f.replace(/\.jsonl$/, ''), preview: '', mtimeMs: st.mtimeMs });
+      out.push({ id: f.replace(/\.jsonl$/, ''), file: path.join(dirFull, f), mtimeMs: st.mtimeMs });
     } catch { /* ignore */ }
   }
-  stats.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  const top = stats.slice(0, 25);
-  // Prévia só das mais recentes (evita ler tudo).
-  for (const s of top) {
-    s.preview = (await readHead(path.join(dirFull, `${s.id}.jsonl`))).preview;
+  return out;
+}
+
+/**
+ * Sessões de um projeto. Com `configDir` → só aquela conta (escopo correto para
+ * o `--resume` do terminal). Sem `configDir` → varre o padrão + todas as contas
+ * (uso informativo, ex.: Inspector).
+ */
+export async function listClaudeSessions(projectPath: string, configDir?: string): Promise<ClaudeSessionInfo[]> {
+  const bases = configDir ? [configDir] : await allConfigDirs();
+  const collected: Array<{ id: string; file: string; mtimeMs: number }> = [];
+  for (const b of bases) collected.push(...await sessionsInDir(b, projectPath));
+
+  // Dedupe por id (mesma sessão não aparece 2x) e ordena por data.
+  const byId = new Map<string, { id: string; file: string; mtimeMs: number }>();
+  for (const s of collected) {
+    const prev = byId.get(s.id);
+    if (!prev || s.mtimeMs > prev.mtimeMs) byId.set(s.id, s);
   }
-  return top;
+  const top = [...byId.values()].sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, 25);
+
+  const out: ClaudeSessionInfo[] = [];
+  for (const s of top) {
+    out.push({ id: s.id, mtimeMs: s.mtimeMs, preview: (await readHead(s.file)).preview });
+  }
+  return out;
 }
 
 /**
@@ -252,32 +266,39 @@ export async function listClaudeSessions(projectPath: string): Promise<ClaudeSes
  * por data (desc). Lê o head só das `limit` mais recentes para extrair
  * cwd + prévia. Alimenta o painel "Sessões" agrupado por tempo.
  */
-export async function listAllClaudeSessions(limit = 60): Promise<GlobalClaudeSession[]> {
-  const base = path.join(os.homedir(), '.claude', 'projects');
-  let dirs: string[];
-  try { dirs = await fs.readdir(base); } catch { return []; }
+export async function listAllClaudeSessions(limit = 60, configDirs?: string[]): Promise<GlobalClaudeSession[]> {
+  const bases = configDirs?.length ? configDirs : await allConfigDirs();
 
-  // 1) Coleta (dir, arquivo, mtime) de todas as sessões — barato (só stat).
-  const all: Array<{ dir: string; id: string; mtimeMs: number }> = [];
-  for (const d of dirs) {
-    const full = path.join(base, d);
-    let files: string[];
-    try { files = (await fs.readdir(full)).filter((f) => f.endsWith('.jsonl')); } catch { continue; }
-    for (const f of files) {
-      try {
-        const st = await fs.stat(path.join(full, f));
-        all.push({ dir: d, id: f.replace(/\.jsonl$/, ''), mtimeMs: st.mtimeMs });
-      } catch { /* ignore */ }
+  // 1) Coleta (arquivo, mtime) de todas as sessões de todos os config dirs.
+  const all: Array<{ file: string; id: string; mtimeMs: number }> = [];
+  for (const cfg of bases) {
+    const base = path.join(cfg, 'projects');
+    let dirs: string[];
+    try { dirs = await fs.readdir(base); } catch { continue; }
+    for (const d of dirs) {
+      const full = path.join(base, d);
+      let files: string[];
+      try { files = (await fs.readdir(full)).filter((f) => f.endsWith('.jsonl')); } catch { continue; }
+      for (const f of files) {
+        try {
+          const st = await fs.stat(path.join(full, f));
+          all.push({ file: path.join(full, f), id: f.replace(/\.jsonl$/, ''), mtimeMs: st.mtimeMs });
+        } catch { /* ignore */ }
+      }
     }
   }
 
-  // 2) Ordena globalmente e lê o head só das `limit` mais recentes.
-  all.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  const top = all.slice(0, limit);
+  // 2) Dedupe por id, ordena globalmente e lê o head só das `limit` mais recentes.
+  const byId = new Map<string, { file: string; id: string; mtimeMs: number }>();
+  for (const s of all) {
+    const prev = byId.get(s.id);
+    if (!prev || s.mtimeMs > prev.mtimeMs) byId.set(s.id, s);
+  }
+  const top = [...byId.values()].sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, limit);
 
   const out: GlobalClaudeSession[] = [];
   for (const s of top) {
-    const head = await readHead(path.join(base, s.dir, `${s.id}.jsonl`));
+    const head = await readHead(s.file);
     const projectName = head.cwd
       ? (head.cwd.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean).pop() ?? head.cwd)
       : 'Projeto desconhecido';

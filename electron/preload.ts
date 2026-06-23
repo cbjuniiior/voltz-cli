@@ -33,8 +33,8 @@ const api: IpcApi = {
   },
   claude: {
     detect: () => ipcRenderer.invoke('claude:detect'),
-    sessions: (projectPath) => ipcRenderer.invoke('claude:sessions', projectPath),
-    allSessions: (limit) => ipcRenderer.invoke('claude:allSessions', limit),
+    sessions: (projectPath, configDir) => ipcRenderer.invoke('claude:sessions', projectPath, configDir),
+    allSessions: (limit, configDirs) => ipcRenderer.invoke('claude:allSessions', limit, configDirs),
     usage: (configDir) => ipcRenderer.invoke('claude:usage', configDir),
     currentModel: (projectPath, configDir) => ipcRenderer.invoke('claude:currentModel', projectPath, configDir),
     commitMessage: (opts) => ipcRenderer.invoke('claude:commitMessage', opts),

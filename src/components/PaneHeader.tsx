@@ -217,6 +217,7 @@ export function PaneHeader({
               hasTerminal={!!hasTerminal}
               onContinue={onResumeClaude}
               onResume={onResumeSession}
+              accountId={accountId}
             />
 
             {pane.projectPath && (
@@ -527,16 +528,20 @@ function relTime(ms: number): string {
 }
 
 function ClaudeSessionsMenu({
-  projectPath, hasTerminal, onContinue, onResume,
+  projectPath, hasTerminal, onContinue, onResume, accountId,
 }: {
   projectPath: string | null;
   hasTerminal: boolean;
   onContinue: () => void;
   onResume: (sessionId: string) => void;
+  accountId?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [sessions, setSessions] = useState<Array<{ id: string; preview: string; mtimeMs: number }>>([]);
   const [loading, setLoading] = useState(false);
+  // Config dir da conta deste terminal: as sessões ficam em <configDir>/projects,
+  // então a busca (e o --resume) precisa olhar nessa conta, não só na ~/.claude.
+  const configDir = useAccountsStore((s) => s.dirFor(accountId));
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -554,7 +559,7 @@ function ClaudeSessionsMenu({
     if (next && projectPath) {
       setLoading(true);
       try {
-        setSessions(await window.api.claude.sessions(projectPath));
+        setSessions(await window.api.claude.sessions(projectPath, configDir || undefined));
       } finally {
         setLoading(false);
       }
