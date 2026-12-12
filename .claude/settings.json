@@ -37,7 +37,11 @@
       "Bash(node -e \"const p=require\\('./package.json'\\); console.log\\('versão atual:', p.version\\)\")",
       "Bash(git config *)",
       "Bash(git init *)",
-      "Bash(git add *)"
+      "Bash(git add *)",
+      "Bash(grep -r \"console\\\\\\\\.log\\\\|console\\\\\\\\.error\\\\|console\\\\\\\\.warn\\\\|console\\\\\\\\.debug\" src/)",
+      "Bash(xargs grep -l \"TODO\\\\|FIXME\\\\|HACK\")",
+      "Bash(grep -E \":\\\\\\\\s*any|as any\")",
+      "Bash(xargs wc -l)"
     ]
   }
 }
